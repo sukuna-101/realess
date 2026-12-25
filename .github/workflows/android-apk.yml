@@ -47,16 +47,27 @@ jobs:
 
       - name: Build Universal APK (all Redmi / Android models, 32 & 64 bit)
         working-directory: android
+        env:
+          GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx2048m"
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon --stacktrace
+          set -o pipefail
+          if ! ./gradlew assembleDebug --no-daemon --stacktrace 2>&1 | tee ../gradle-build.log; then
+            {
+              echo "### ❌ Erro exato do Gradle"
+              echo '```text'
+              grep -E "e: |ERROR:|FAILURE:|What went wrong:|Caused by:|> " ../gradle-build.log | tail -n 50
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
           APK_VERSIONED="../NEXUS-MEDIA-v${{ steps.meta.outputs.version }}-android-universal.apk"
           APK_LATEST="../NEXUS-MEDIA-android-universal.apk"
           cp app/build/outputs/apk/debug/app-debug.apk "$APK_VERSIONED"
           cp app/build/outputs/apk/debug/app-debug.apk "$APK_LATEST"
           ls -lh "$APK_VERSIONED"
           {
-            echo "### Android APK Universal pronto"
+            echo "### ✅ Android APK Universal pronto"
             echo "- Versão: \`v${{ steps.meta.outputs.version }}\`"
             echo "- Arquivo: \`NEXUS-MEDIA-v${{ steps.meta.outputs.version }}-android-universal.apk\`"
             echo "- Compatibilidade: Android 6.0+ (API 23–35), **todos os modelos Redmi / Xiaomi / POCO** (32-bit \`armeabi-v7a\`, 64-bit \`arm64-v8a\`, \`x86\`, \`x86_64\`)"

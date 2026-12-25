@@ -47,6 +47,10 @@ if (fs.existsSync(resDir) && fs.existsSync(icon512)) {
   for (const dir of mipmapDirs) {
     const targetDir = path.join(resDir, dir);
     if (!fs.existsSync(targetDir)) continue;
+    for (const dup of ['ic_launcher.webp', 'ic_launcher_round.webp', 'ic_launcher_foreground.webp']) {
+      const dupPath = path.join(targetDir, dup);
+      if (fs.existsSync(dupPath)) fs.unlinkSync(dupPath);
+    }
     const isSmall = dir === 'mipmap-mdpi' || dir === 'mipmap-hdpi';
     const baseIcon = isSmall && fs.existsSync(icon192) ? icon192 : icon512;
     fs.copyFileSync(baseIcon, path.join(targetDir, 'ic_launcher.png'));
