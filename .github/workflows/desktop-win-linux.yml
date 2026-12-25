@@ -29,8 +29,10 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
         run: |
-          npm install --no-save --legacy-peer-deps electron electron-builder
-          npx electron-builder --win --x64 --config electron-builder.json --publish never
+          npm install --save-dev --legacy-peer-deps electron@35 electron-builder@25.1.8
+          ELECTRON_VER=$(node -p "require('./node_modules/electron/package.json').version")
+          echo "Using Electron $ELECTRON_VER"
+          npx electron-builder --win --x64 --config electron-builder.json -c.electronVersion="$ELECTRON_VER" --publish never
 
       - name: Upload Windows EXE artifacts
         uses: actions/upload-artifact@v4
@@ -59,8 +61,10 @@ jobs:
 
       - name: Install Electron & build Linux AppImage and DEB
         run: |
-          npm install --no-save --legacy-peer-deps electron electron-builder
-          npx electron-builder --linux --x64 --config electron-builder.json --publish never
+          npm install --save-dev --legacy-peer-deps electron@35 electron-builder@25.1.8
+          ELECTRON_VER=$(node -p "require('./node_modules/electron/package.json').version")
+          echo "Using Electron $ELECTRON_VER"
+          npx electron-builder --linux --x64 --config electron-builder.json -c.electronVersion="$ELECTRON_VER" --publish never
 
       - name: Upload Linux artifacts
         uses: actions/upload-artifact@v4

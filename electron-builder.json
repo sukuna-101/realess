@@ -15,7 +15,6 @@
   ],
   "win": {
     "icon": "electron/icon.ico",
-    "signAndEditExecutable": false,
     "target": [
       {
         "target": "nsis",
@@ -45,12 +44,6 @@
     "category": "AudioVideo",
     "maintainer": "NEXUS MEDIA <local@nexusmedia.app>",
     "synopsis": "Reprodutor multimídia local-first com temas e equalizador",
-    "desktop": {
-      "Name": "NEXUS MEDIA",
-      "Comment": "Your Media. Your Space. Your Experience.",
-      "Categories": "AudioVideo;Audio;Player;",
-      "StartupWMClass": "NEXUS MEDIA"
-    },
     "target": [
       {
         "target": "AppImage",

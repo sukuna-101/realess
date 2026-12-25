@@ -31,12 +31,13 @@ jobs:
           npm install --legacy-peer-deps
           npm run build:release
 
-      - name: Generate Capacitor iOS project & apply native patch
+      - name: Generate Capacitor iOS project, sync & apply native patch
         run: |
-          npm install --no-save --legacy-peer-deps @capacitor/core@^7 @capacitor/cli@^7 @capacitor/ios@^7
+          npm install --save --legacy-peer-deps @capacitor/core@^7 @capacitor/ios@^7
+          npm install --save-dev --legacy-peer-deps @capacitor/cli@^7
           npx cap add ios
-          node scripts/patch-ios-native.mjs
           npx cap sync ios
+          node scripts/patch-ios-native.mjs
 
       - name: Build unsigned iOS Release app with xcodebuild
         working-directory: ios/App

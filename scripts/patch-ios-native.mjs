@@ -31,7 +31,7 @@ if (fs.existsSync(srcPluginsDir)) {
   }
 }
 
-// 2. Copy NEXUS MEDIA icon into AppIcon.appiconset (upscale to 1024x1024 on macOS via sips)
+// 2. Copy NEXUS MEDIA icon into AppIcon.appiconset (upscale to 1024x1024 PNG on macOS via sips)
 const appIconSetDir = path.join(iosAppDir, 'Assets.xcassets/AppIcon.appiconset');
 const sourceIcon = path.join(rootDir, 'public/pwa-512x512.png');
 if (fs.existsSync(appIconSetDir) && fs.existsSync(sourceIcon)) {
@@ -40,7 +40,7 @@ if (fs.existsSync(appIconSetDir) && fs.existsSync(sourceIcon)) {
   const targetIcon = path.join(appIconSetDir, iconPngName);
   try {
     if (process.platform === 'darwin') {
-      execFileSync('sips', ['-z', '1024', '1024', sourceIcon, '--out', targetIcon], {
+      execFileSync('sips', ['-s', 'format', 'png', '-z', '1024', '1024', sourceIcon, '--out', targetIcon], {
         stdio: 'ignore',
       });
     } else {
@@ -52,7 +52,16 @@ if (fs.existsSync(appIconSetDir) && fs.existsSync(sourceIcon)) {
   if (fs.existsSync(contentsJsonPath)) {
     const contents = JSON.parse(fs.readFileSync(contentsJsonPath, 'utf8'));
     if (Array.isArray(contents.images) && contents.images.length > 0) {
-      contents.images[0].filename = iconPngName;
+      let updated = false;
+      for (const img of contents.images) {
+        if (img.size === '1024x1024') {
+          img.filename = iconPngName;
+          updated = true;
+        }
+      }
+      if (!updated) {
+        contents.images[0].filename = iconPngName;
+      }
       fs.writeFileSync(contentsJsonPath, JSON.stringify(contents, null, 2), 'utf8');
     }
   }
@@ -158,9 +167,10 @@ if (copiedSwiftFiles.length > 0 && fs.existsSync(pbxprojPath)) {
       { stdio: 'pipe' }
     );
     console.log('Registered Swift plugins and version inside App.xcodeproj.');
-  } catch {
+  } catch (err) {
     console.warn(
-      'Note: Ruby xcodeproj gem not available here. If building locally on Mac, ensure ios/App/App/Plugins/*.swift are added to the App target in Xcode (CI installs xcodeproj automatically).'
+      'Note: Ruby xcodeproj gem not available here. If building locally on Mac, ensure ios/App/App/Plugins/*.swift are added to the App target in Xcode.',
+      err instanceof Error ? err.message : ''
     );
   }
 }

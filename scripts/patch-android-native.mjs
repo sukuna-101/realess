@@ -34,8 +34,11 @@ for (const [srcRel, dstRel] of copies) {
   }
 }
 
-// 2. Replace default Capacitor launcher icons with NEXUS MEDIA icons & #050508 splash background
+// 2. Replace default Capacitor launcher icons with NEXUS MEDIA icons & #050508 color resource
 const resDir = path.join(androidRoot, 'app/src/main/res');
+const valuesDir = path.join(resDir, 'values');
+fs.mkdirSync(valuesDir, { recursive: true });
+
 const icon512 = path.join(rootDir, 'public/pwa-512x512.png');
 const iconMaskable = path.join(rootDir, 'public/pwa-maskable-512x512.png');
 const icon192 = path.join(rootDir, 'public/pwa-192x192.png');
@@ -48,16 +51,33 @@ if (fs.existsSync(resDir) && fs.existsSync(icon512)) {
     const baseIcon = isSmall && fs.existsSync(icon192) ? icon192 : icon512;
     fs.copyFileSync(baseIcon, path.join(targetDir, 'ic_launcher.png'));
     fs.copyFileSync(baseIcon, path.join(targetDir, 'ic_launcher_round.png'));
-    if (fs.existsSync(iconMaskable)) {
-      fs.copyFileSync(iconMaskable, path.join(targetDir, 'ic_launcher_foreground.png'));
-    } else {
-      fs.copyFileSync(baseIcon, path.join(targetDir, 'ic_launcher_foreground.png'));
-    }
+    fs.copyFileSync(
+      fs.existsSync(iconMaskable) ? iconMaskable : baseIcon,
+      path.join(targetDir, 'ic_launcher_foreground.png')
+    );
   }
 }
 
-// Align ic_launcher_background & dark cold-boot background (#050508)
-const icBgPath = path.join(resDir, 'values/ic_launcher_background.xml');
+// Ensure proper AAPT2 color resource @color/nexus_bg (#050508) instead of inline hex in styles.xml
+const colorsPath = path.join(valuesDir, 'colors.xml');
+if (fs.existsSync(colorsPath)) {
+  let colorsXml = fs.readFileSync(colorsPath, 'utf8');
+  if (!colorsXml.includes('name="nexus_bg"')) {
+    colorsXml = colorsXml.replace(
+      '</resources>',
+      '    <color name="nexus_bg">#050508</color>\n</resources>'
+    );
+    fs.writeFileSync(colorsPath, colorsXml, 'utf8');
+  }
+} else {
+  fs.writeFileSync(
+    colorsPath,
+    '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="nexus_bg">#050508</color>\n</resources>\n',
+    'utf8'
+  );
+}
+
+const icBgPath = path.join(valuesDir, 'ic_launcher_background.xml');
 if (fs.existsSync(icBgPath)) {
   let bgXml = fs.readFileSync(icBgPath, 'utf8');
   bgXml = bgXml.replace(
@@ -67,23 +87,23 @@ if (fs.existsSync(icBgPath)) {
   fs.writeFileSync(icBgPath, bgXml, 'utf8');
 }
 
-const stylesPath = path.join(resDir, 'values/styles.xml');
+const stylesPath = path.join(valuesDir, 'styles.xml');
 if (fs.existsSync(stylesPath)) {
   let stylesXml = fs.readFileSync(stylesPath, 'utf8');
-  if (!stylesXml.includes('android:windowBackground')) {
+  if (!stylesXml.includes('android:windowBackground') && stylesXml.includes('AppTheme.NoActionBarLaunch')) {
     stylesXml = stylesXml.replace(
       /(<style name="AppTheme\.NoActionBarLaunch"[^>]*>)/,
-      '$1\n        <item name="android:windowBackground">#050508</item>'
+      '$1\n        <item name="android:windowBackground">@color/nexus_bg</item>'
     );
   }
   stylesXml = stylesXml.replace(
     /(<item name="android:background">)[^<]+(<\/item>)/g,
-    '$1#050508$2'
+    '$1@color/nexus_bg$2'
   );
   fs.writeFileSync(stylesPath, stylesXml, 'utf8');
 }
 
-const stringsPath = path.join(resDir, 'values/strings.xml');
+const stringsPath = path.join(valuesDir, 'strings.xml');
 if (fs.existsSync(stringsPath)) {
   let stringsXml = fs.readFileSync(stringsPath, 'utf8');
   stringsXml = stringsXml.replace(
@@ -110,25 +130,43 @@ if (fs.existsSync(rootGradlePath)) {
   }
 }
 
-// 4. Ensure android/app/build.gradle applies kotlin-android, syncs version, & adds androidx.documentfile
+// 4. Ensure android/app/build.gradle applies kotlin-android, matches jvmTarget to compileOptions, syncs version, & adds androidx.documentfile
 const appGradlePath = path.join(androidRoot, 'app/build.gradle');
 if (fs.existsSync(appGradlePath)) {
   let appGradle = fs.readFileSync(appGradlePath, 'utf8');
   appGradle = appGradle.replace(/versionCode\s+\d+/, `versionCode ${versionCode}`);
   appGradle = appGradle.replace(/versionName\s+["'][^"']+["']/, `versionName "${appVersion}"`);
 
+  // Detect Java compileOptions version from Capacitor template (defaults to 21 on Cap 7)
+  const javaVerMatch = appGradle.match(/JavaVersion\.VERSION_(\d+)/);
+  const jvmTarget = javaVerMatch ? javaVerMatch[1] : '21';
+
   if (!appGradle.includes('kotlin-android') && !appGradle.includes('org.jetbrains.kotlin.android')) {
-    appGradle = appGradle.replace(
-      /(apply plugin:\s*['"]com\.android\.application['"])/,
-      `$1\napply plugin: 'kotlin-android'`
-    );
+    if (/apply plugin:\s*['"]com\.android\.application['"]/.test(appGradle)) {
+      appGradle = appGradle.replace(
+        /(apply plugin:\s*['"]com\.android\.application['"])/,
+        `$1\napply plugin: 'kotlin-android'`
+      );
+    } else if (/id\s*\(?\s*['"]com\.android\.application['"]\s*\)?/.test(appGradle)) {
+      appGradle = appGradle.replace(
+        /(id\s*\(?\s*['"]com\.android\.application['"]\s*\)?)/,
+        `$1\n    id 'org.jetbrains.kotlin.android'`
+      );
+    }
   }
+
   if (!appGradle.includes('kotlinOptions')) {
     appGradle = appGradle.replace(
       /(android\s*\{)/,
-      `$1\n    kotlinOptions {\n        jvmTarget = '21'\n    }`
+      `$1\n    kotlinOptions {\n        jvmTarget = '${jvmTarget}'\n    }`
+    );
+  } else {
+    appGradle = appGradle.replace(
+      /jvmTarget\s*=\s*['"]\d+['"]/,
+      `jvmTarget = '${jvmTarget}'`
     );
   }
+
   if (!appGradle.includes('androidx.documentfile:documentfile')) {
     appGradle = appGradle.replace(
       /(dependencies\s*\{)/,
@@ -136,6 +174,7 @@ if (fs.existsSync(appGradlePath)) {
     );
   }
   fs.writeFileSync(appGradlePath, appGradle, 'utf8');
+  console.log(`Configured Android Kotlin jvmTarget=${jvmTarget}, versionName=${appVersion}, versionCode=${versionCode}.`);
 }
 
 // 5. Patch AndroidManifest.xml with required permissions, services, and widget receiver

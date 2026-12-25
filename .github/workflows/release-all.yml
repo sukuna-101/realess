@@ -27,14 +27,15 @@ jobs:
       - run: |
           npm install --legacy-peer-deps
           npm run build:release
-          npm install --no-save --legacy-peer-deps @capacitor/core@^7 @capacitor/cli@^7 @capacitor/android@^7
+          npm install --save --legacy-peer-deps @capacitor/core@^7 @capacitor/android@^7
+          npm install --save-dev --legacy-peer-deps @capacitor/cli@^7
           npx cap add android
-          node scripts/patch-android-native.mjs
           npx cap sync android
+          node scripts/patch-android-native.mjs
       - working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --stacktrace
+          ./gradlew assembleDebug --no-daemon --stacktrace
           cp app/build/outputs/apk/debug/app-debug.apk "../NEXUS-MEDIA-v${{ steps.meta.outputs.version }}-android-debug.apk"
       - uses: actions/upload-artifact@v4
         with:
@@ -56,8 +57,9 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
         run: |
-          npm install --no-save --legacy-peer-deps electron electron-builder
-          npx electron-builder --win --x64 --config electron-builder.json --publish never
+          npm install --save-dev --legacy-peer-deps electron@35 electron-builder@25.1.8
+          ELECTRON_VER=$(node -p "require('./node_modules/electron/package.json').version")
+          npx electron-builder --win --x64 --config electron-builder.json -c.electronVersion="$ELECTRON_VER" --publish never
       - uses: actions/upload-artifact@v4
         with:
           name: release-windows
@@ -74,8 +76,9 @@ jobs:
       - run: |
           npm install --legacy-peer-deps
           npm run build:release
-          npm install --no-save --legacy-peer-deps electron electron-builder
-          npx electron-builder --linux --x64 --config electron-builder.json --publish never
+          npm install --save-dev --legacy-peer-deps electron@35 electron-builder@25.1.8
+          ELECTRON_VER=$(node -p "require('./node_modules/electron/package.json').version")
+          npx electron-builder --linux --x64 --config electron-builder.json -c.electronVersion="$ELECTRON_VER" --publish never
       - uses: actions/upload-artifact@v4
         with:
           name: release-linux
@@ -97,10 +100,11 @@ jobs:
       - run: |
           npm install --legacy-peer-deps
           npm run build:release
-          npm install --no-save --legacy-peer-deps @capacitor/core@^7 @capacitor/cli@^7 @capacitor/ios@^7
+          npm install --save --legacy-peer-deps @capacitor/core@^7 @capacitor/ios@^7
+          npm install --save-dev --legacy-peer-deps @capacitor/cli@^7
           npx cap add ios
-          node scripts/patch-ios-native.mjs
           npx cap sync ios
+          node scripts/patch-ios-native.mjs
       - working-directory: ios/App
         run: |
           if [ -d "App.xcworkspace" ]; then
