@@ -5,6 +5,9 @@ on:
   push:
     branches: [ main, master ]
 
+permissions:
+  contents: write
+
 jobs:
   build-apk:
     runs-on: ubuntu-latest
@@ -34,7 +37,7 @@ jobs:
           npm install --legacy-peer-deps
           npm run build:release
 
-      - name: Install Capacitor Android, sync & apply native patch
+      - name: Install Capacitor Android, sync & apply universal Redmi patch
         run: |
           npm install --save --legacy-peer-deps @capacitor/core@^7 @capacitor/android@^7
           npm install --save-dev --legacy-peer-deps @capacitor/cli@^7
@@ -42,23 +45,36 @@ jobs:
           npx cap sync android
           node scripts/patch-android-native.mjs
 
-      - name: Build Debug APK with Gradle
+      - name: Build Universal APK (all Redmi / Android models, 32 & 64 bit)
         working-directory: android
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon --stacktrace
-          cp app/build/outputs/apk/debug/app-debug.apk "../NEXUS-MEDIA-v${{ steps.meta.outputs.version }}-android-debug.apk"
+          APK_VERSIONED="../NEXUS-MEDIA-v${{ steps.meta.outputs.version }}-android-universal.apk"
+          APK_LATEST="../NEXUS-MEDIA-android-universal.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "$APK_VERSIONED"
+          cp app/build/outputs/apk/debug/app-debug.apk "$APK_LATEST"
+          ls -lh "$APK_VERSIONED"
+          {
+            echo "### Android APK Universal pronto"
+            echo "- Versão: \`v${{ steps.meta.outputs.version }}\`"
+            echo "- Arquivo: \`NEXUS-MEDIA-v${{ steps.meta.outputs.version }}-android-universal.apk\`"
+            echo "- Compatibilidade: Android 6.0+ (API 23–35), **todos os modelos Redmi / Xiaomi / POCO** (32-bit \`armeabi-v7a\`, 64-bit \`arm64-v8a\`, \`x86\`, \`x86_64\`)"
+            echo "- Download direto: aba **Releases** (pré-release \`android-latest\`) ou **Artifacts** abaixo."
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Build Signed Release APK & AAB (when keystore secrets are configured)
-        if: ${{ env.HAS_KEYSTORE == 'true' }}
         env:
-          HAS_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         working-directory: android
         run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "No Android keystore secrets configured; skipping signed release build."
+            exit 0
+          fi
           echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > app/release.jks
           ./gradlew assembleRelease bundleRelease --no-daemon \
             -Pandroid.injected.signing.store.file="$(pwd)/app/release.jks" \
@@ -75,7 +91,24 @@ jobs:
         with:
           name: nexus-media-android-apk
           path: |
-            NEXUS-MEDIA-v*-android-debug.apk
+            NEXUS-MEDIA-v*-android-universal.apk
             NEXUS-MEDIA-v*-android-release.apk
             NEXUS-MEDIA-v*-android-release.aab
           if-no-files-found: error
+
+      - name: Publish direct APK download to GitHub Releases (android-latest)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: android-latest
+          target_commitish: ${{ github.sha }}
+          name: "NEXUS MEDIA Android Universal (v${{ steps.meta.outputs.version }})"
+          prerelease: true
+          make_latest: false
+          body: |
+            APK universal compatível com **todos os modelos Redmi / Xiaomi / POCO e Android 6.0+** (32-bit `armeabi-v7a` e 64-bit `arm64-v8a`, além de `x86`/`x86_64`).
+
+            Baixe o arquivo `NEXUS-MEDIA-android-universal.apk` abaixo e instale no celular.
+          files: |
+            NEXUS-MEDIA-android-universal.apk
+            NEXUS-MEDIA-v*-android-release.apk
+            NEXUS-MEDIA-v*-android-release.aab

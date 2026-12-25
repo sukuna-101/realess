@@ -117,7 +117,18 @@ if (fs.existsSync(stringsPath)) {
   fs.writeFileSync(stringsPath, stringsXml, 'utf8');
 }
 
-// 3. Ensure root android/build.gradle includes Kotlin Gradle Plugin classpath
+// 3. Ensure variables.gradle keeps broad compatibility (Android 6.0+ / API 23 for older & newer Redmi models)
+const variablesGradlePath = path.join(androidRoot, 'variables.gradle');
+if (fs.existsSync(variablesGradlePath)) {
+  let varsGradle = fs.readFileSync(variablesGradlePath, 'utf8');
+  if (/minSdkVersion\s*=\s*\d+/.test(varsGradle)) {
+    varsGradle = varsGradle.replace(/minSdkVersion\s*=\s*\d+/, 'minSdkVersion = 23');
+    fs.writeFileSync(variablesGradlePath, varsGradle, 'utf8');
+    console.log('Set Android minSdkVersion = 23 (Android 6.0+ compatibility for all Redmi models).');
+  }
+}
+
+// 4. Ensure root android/build.gradle includes Kotlin Gradle Plugin classpath
 const rootGradlePath = path.join(androidRoot, 'build.gradle');
 if (fs.existsSync(rootGradlePath)) {
   let rootGradle = fs.readFileSync(rootGradlePath, 'utf8');
@@ -130,12 +141,20 @@ if (fs.existsSync(rootGradlePath)) {
   }
 }
 
-// 4. Ensure android/app/build.gradle applies kotlin-android, matches jvmTarget to compileOptions, syncs version, & adds androidx.documentfile
+// 5. Ensure android/app/build.gradle applies kotlin-android, matches jvmTarget, sets universal ABIs (32/64-bit), syncs version & adds androidx.documentfile
 const appGradlePath = path.join(androidRoot, 'app/build.gradle');
 if (fs.existsSync(appGradlePath)) {
   let appGradle = fs.readFileSync(appGradlePath, 'utf8');
   appGradle = appGradle.replace(/versionCode\s+\d+/, `versionCode ${versionCode}`);
   appGradle = appGradle.replace(/versionName\s+["'][^"']+["']/, `versionName "${appVersion}"`);
+
+  // Universal ABI filters: covers 32-bit Redmi (9A/9C/10A/A1/A2/older) + 64-bit Redmi/Note/K/Turbo + emulators
+  if (!appGradle.includes('abiFilters')) {
+    appGradle = appGradle.replace(
+      /(defaultConfig\s*\{)/,
+      `$1\n        ndk {\n            abiFilters 'armeabi-v7a', 'arm64-v8a', 'x86', 'x86_64'\n        }`
+    );
+  }
 
   // Detect Java compileOptions version from Capacitor template (defaults to 21 on Cap 7)
   const javaVerMatch = appGradle.match(/JavaVersion\.VERSION_(\d+)/);
@@ -174,13 +193,45 @@ if (fs.existsSync(appGradlePath)) {
     );
   }
   fs.writeFileSync(appGradlePath, appGradle, 'utf8');
-  console.log(`Configured Android Kotlin jvmTarget=${jvmTarget}, versionName=${appVersion}, versionCode=${versionCode}.`);
+  console.log(`Configured Android Kotlin jvmTarget=${jvmTarget}, universal ABIs, versionName=${appVersion}, versionCode=${versionCode}.`);
 }
 
-// 5. Patch AndroidManifest.xml with required permissions, services, and widget receiver
+// 6. Patch AndroidManifest.xml with broad Redmi/MIUI/HyperOS compatibility, permissions, services & widget
 const manifestPath = path.join(androidRoot, 'app/src/main/AndroidManifest.xml');
 if (fs.existsSync(manifestPath)) {
   let xml = fs.readFileSync(manifestPath, 'utf8');
+
+  // Support all screen sizes/densities (Redmi A, C, Note, Turbo, K, Redmi Pad)
+  if (!xml.includes('<supports-screens')) {
+    xml = xml.replace(
+      '</manifest>',
+      `    <supports-screens
+        android:smallScreens="true"
+        android:normalScreens="true"
+        android:largeScreens="true"
+        android:xlargeScreens="true"
+        android:anyDensity="true" />
+</manifest>`
+    );
+  }
+
+  // Safely add MIUI/HyperOS friendly <application> attributes without duplicating
+  const appTagMatch = xml.match(/<application\b[^>]*>/);
+  if (appTagMatch) {
+    let appTag = appTagMatch[0];
+    const desiredAttrs = [
+      ['android:hardwareAccelerated', 'true'],
+      ['android:largeHeap', 'true'],
+      ['android:requestLegacyExternalStorage', 'true'],
+    ];
+    for (const [attr, val] of desiredAttrs) {
+      if (!appTag.includes(attr)) {
+        appTag = appTag.replace(/>$/, `\n        ${attr}="${val}">`);
+      }
+    }
+    xml = xml.replace(appTagMatch[0], appTag);
+  }
+
   const perms = [
     '<uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />',
     '<uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />',
@@ -229,7 +280,7 @@ if (fs.existsSync(manifestPath)) {
   fs.writeFileSync(manifestPath, xml, 'utf8');
 }
 
-// 6. Register Capacitor plugins in MainActivity.java or MainActivity.kt
+// 7. Register Capacitor plugins in MainActivity.java or MainActivity.kt
 function findMainActivity(dir) {
   if (!fs.existsSync(dir)) return null;
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -286,4 +337,4 @@ if (mainActivity) {
   }
 }
 
-console.log(`NEXUS MEDIA native Android patch applied successfully (v${appVersion}, versionCode ${versionCode}).`);
+console.log(`NEXUS MEDIA universal Android patch applied successfully (v${appVersion}, versionCode ${versionCode}).`);

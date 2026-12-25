@@ -36,11 +36,11 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon --stacktrace
-          cp app/build/outputs/apk/debug/app-debug.apk "../NEXUS-MEDIA-v${{ steps.meta.outputs.version }}-android-debug.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "../NEXUS-MEDIA-v${{ steps.meta.outputs.version }}-android-universal.apk"
       - uses: actions/upload-artifact@v4
         with:
           name: release-android
-          path: NEXUS-MEDIA-v*-android-debug.apk
+          path: NEXUS-MEDIA-v*-android-universal.apk
 
   windows:
     runs-on: windows-latest
