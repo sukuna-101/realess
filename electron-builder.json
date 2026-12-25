@@ -1,0 +1,66 @@
+{
+  "appId": "app.nexusmedia.desktop",
+  "productName": "NEXUS MEDIA",
+  "copyright": "Copyright © NEXUS MEDIA",
+  "directories": {
+    "output": "release"
+  },
+  "asar": true,
+  "files": [
+    "dist/**/*",
+    "!dist/assets/aistudio/**",
+    "electron/**/*",
+    "package.json",
+    "!node_modules/**"
+  ],
+  "win": {
+    "icon": "electron/icon.ico",
+    "signAndEditExecutable": false,
+    "target": [
+      {
+        "target": "nsis",
+        "arch": ["x64"]
+      },
+      {
+        "target": "portable",
+        "arch": ["x64"]
+      }
+    ]
+  },
+  "nsis": {
+    "artifactName": "NEXUS-MEDIA-Setup-${version}-${arch}.${ext}",
+    "oneClick": false,
+    "perMachine": false,
+    "allowToChangeInstallationDirectory": true,
+    "createDesktopShortcut": true,
+    "createStartMenuShortcut": true,
+    "shortcutName": "NEXUS MEDIA",
+    "uninstallDisplayName": "NEXUS MEDIA"
+  },
+  "portable": {
+    "artifactName": "NEXUS-MEDIA-Portable-${version}-${arch}.${ext}"
+  },
+  "linux": {
+    "icon": "public/pwa-512x512.png",
+    "category": "AudioVideo",
+    "maintainer": "NEXUS MEDIA <local@nexusmedia.app>",
+    "synopsis": "Reprodutor multimídia local-first com temas e equalizador",
+    "desktop": {
+      "Name": "NEXUS MEDIA",
+      "Comment": "Your Media. Your Space. Your Experience.",
+      "Categories": "AudioVideo;Audio;Player;",
+      "StartupWMClass": "NEXUS MEDIA"
+    },
+    "target": [
+      {
+        "target": "AppImage",
+        "arch": ["x64"]
+      },
+      {
+        "target": "deb",
+        "arch": ["x64"]
+      }
+    ],
+    "artifactName": "NEXUS-MEDIA-${version}-${arch}.${ext}"
+  }
+}
