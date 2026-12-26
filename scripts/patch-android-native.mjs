@@ -25,11 +25,12 @@ const copies = [
   ['native/android/src/main/res/xml', 'android/app/src/main/res/xml'],
 ];
 
+const missingSources = [];
 for (const [srcRel, dstRel] of copies) {
   const src = path.resolve(rootDir, srcRel);
   const dst = path.resolve(rootDir, dstRel);
   if (!fs.existsSync(src)) {
-    console.warn(`Source folder missing (skipped): ${srcRel}`);
+    missingSources.push(srcRel);
     continue;
   }
   fs.mkdirSync(dst, { recursive: true });
@@ -38,6 +39,13 @@ for (const [srcRel, dstRel] of copies) {
     if (!fs.statSync(srcFile).isFile()) continue;
     fs.copyFileSync(srcFile, path.join(dst, file));
   }
+}
+if (missingSources.length > 0) {
+  console.error(
+    `ERROR: Required native Android source folders are missing: ${missingSources.join(', ')}.\n` +
+      `Check that .gitignore anchors /android/ at repo root (not android/) so native/android/ is committed.`
+  );
+  process.exit(1);
 }
 
 // Ensure critical widget XML info file always exists even if a partial checkout occurred
@@ -406,11 +414,34 @@ if (fs.existsSync(manifestPath)) {
   }
   fs.writeFileSync(manifestPath, xml, 'utf8');
 
-  // Verify every @xml/... resource referenced in AndroidManifest.xml actually exists
-  const xmlRefs = [...xml.matchAll(/@xml\/([a-zA-Z0-9_]+)/g)].map((m) => m[1]);
-  const missingXml = xmlRefs.filter((name) => !fs.existsSync(path.join(xmlDir, `${name}.xml`)));
-  if (missingXml.length > 0) {
-    console.error(`ERROR: Missing Android @xml resources referenced in AndroidManifest.xml: ${missingXml.join(', ')}`);
+  // Verify every @xml, @layout, @drawable, and @string resource referenced actually exists before Gradle runs
+  const missingRefs = [];
+  for (const [, name] of xml.matchAll(/@xml\/([a-zA-Z0-9_]+)/g)) {
+    if (!fs.existsSync(path.join(xmlDir, `${name}.xml`))) missingRefs.push(`@xml/${name}`);
+  }
+  for (const f of fs.readdirSync(xmlDir).filter((n) => n.endsWith('.xml'))) {
+    const content = fs.readFileSync(path.join(xmlDir, f), 'utf8');
+    for (const [, name] of content.matchAll(/@layout\/([a-zA-Z0-9_]+)/g)) {
+      if (!fs.existsSync(path.join(layoutDir, `${name}.xml`))) missingRefs.push(`${f}: @layout/${name}`);
+    }
+  }
+  for (const f of fs.readdirSync(layoutDir).filter((n) => n.endsWith('.xml'))) {
+    const content = fs.readFileSync(path.join(layoutDir, f), 'utf8');
+    for (const [, name] of content.matchAll(/@drawable\/([a-zA-Z0-9_]+)/g)) {
+      const exists =
+        fs.existsSync(path.join(drawableDir, `${name}.xml`)) ||
+        fs.existsSync(path.join(drawableDir, `${name}.png`));
+      if (!exists) missingRefs.push(`${f}: @drawable/${name}`);
+    }
+  }
+  if (fs.existsSync(stringsPath)) {
+    const stringsText = fs.readFileSync(stringsPath, 'utf8');
+    for (const [, name] of xml.matchAll(/@string\/([a-zA-Z0-9_]+)/g)) {
+      if (!stringsText.includes(`name="${name}"`)) missingRefs.push(`@string/${name}`);
+    }
+  }
+  if (missingRefs.length > 0) {
+    console.error(`ERROR: Missing Android resources before Gradle build: ${missingRefs.join(', ')}`);
     process.exit(1);
   }
 }

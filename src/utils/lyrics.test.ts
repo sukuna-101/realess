@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  dedupeRepeatedLyrics,
   exportLyricsToLrc,
   formatLrcTimestamp,
   getActiveLyricIndex,
@@ -51,4 +52,31 @@ test('exportLyricsToLrc round-trips sorted lines cleanly', () => {
   assert.ok(exported.includes('[offset:100]'));
   assert.ok(exported.indexOf('[00:05.25]') < exported.indexOf('[00:12.50]'));
   assert.ok(exported.includes(formatLrcTimestamp(12.5)));
+});
+
+test('dedupeRepeatedLyrics removes duplicate LRC timestamps, runaway lines, and pasted duplicate stanzas', () => {
+  const dupLrc = `[00:05.00] Hello world\n[00:05.05] Hello world\n[00:08.00] Hello world\n[00:12.00] Next line`;
+  const lrcRes = dedupeRepeatedLyrics(dupLrc);
+  assert.equal(lrcRes.removedCount, 2);
+  assert.ok(lrcRes.text.includes('Next line'));
+  assert.equal(lrcRes.text.match(/Hello world/g)?.length, 1);
+
+  const dupPlain = [
+    'Verso um linha A',
+    'Verso um linha B',
+    '',
+    'Verso um linha A',
+    'Verso um linha B',
+    '',
+    'Refrão',
+    'Refrão',
+    'Refrão',
+    'Refrão',
+    'Final',
+  ].join('\n');
+  const plainRes = dedupeRepeatedLyrics(dupPlain);
+  assert.ok(plainRes.removedCount >= 4);
+  assert.equal(plainRes.text.match(/Verso um linha A/g)?.length, 1);
+  assert.ok((plainRes.text.match(/Refrão/g)?.length ?? 0) <= 2);
+  assert.ok(plainRes.text.includes('Final'));
 });

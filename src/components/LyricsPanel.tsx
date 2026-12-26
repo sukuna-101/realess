@@ -23,6 +23,7 @@ import { useNexus, usePlaybackTime } from '../context/NexusContext';
 import { MediaItem } from '../types/media';
 import { sanitizeFilename } from '../utils/classifier';
 import {
+  dedupeRepeatedLyrics,
   exportLyricsToLrc,
   formatLrcTimestamp,
   getActiveLyricIndex,
@@ -32,6 +33,7 @@ import {
 import {
   buildLyricsSearchLinks,
   evaluatePastedLyricsSuspicion,
+  fetchLyricsFromLetras,
   fetchLyricsFromLrclib,
   fetchLyricsWithUserAiKey,
   getLyricsHistory,
@@ -46,6 +48,7 @@ interface LyricsPanelProps {
 const LYRICS_SOURCE_LABELS: Record<NonNullable<MediaItem['lyricsSource']>, string> = {
   embedded: 'Embutida no arquivo',
   'lrc-file': 'Arquivo .LRC local',
+  letras: 'Letras.mus.br',
   lrclib: 'LRCLIB (cache offline)',
   manual: 'Adicionada localmente',
   ai: 'Assistida por IA (opt-in)',
@@ -63,9 +66,13 @@ export const LyricsPanel: React.FC<LyricsPanelProps> = ({ media, accentHex }) =>
   const [clipboardReturnPrompt, setClipboardReturnPrompt] = useState(false);
   const [awaitingExternalReturn, setAwaitingExternalReturn] = useState(false);
   const [lrclibBusy, setLrclibBusy] = useState(false);
+  const [letrasBusy, setLetrasBusy] = useState(false);
+  const [letrasUrlInput, setLetrasUrlInput] = useState('');
   const [lrclibNotice, setLrclibNotice] = useState<{
     tone: 'info' | 'warning' | 'success';
     message: string;
+    openUrl?: string;
+    openLabel?: string;
   } | null>(null);
   const [aiBusy, setAiBusy] = useState(false);
   const [aiProposal, setAiProposal] = useState<string | null>(null);
@@ -81,6 +88,7 @@ export const LyricsPanel: React.FC<LyricsPanelProps> = ({ media, accentHex }) =>
     setHelperOpen(false);
     setHistoryOpen(false);
     setHelperText('');
+    setLetrasUrlInput('');
     setSuspicionWarning(null);
     setClipboardReturnPrompt(false);
     setAwaitingExternalReturn(false);
@@ -189,6 +197,69 @@ export const LyricsPanel: React.FC<LyricsPanelProps> = ({ media, accentHex }) =>
     }
   };
 
+  const handleFetchLetras = async (explicitUrl?: string) => {
+    setLetrasBusy(true);
+    setLrclibNotice(null);
+    try {
+      const result = await fetchLyricsFromLetras({
+        title: media.title,
+        artist: media.artist,
+        url: explicitUrl?.trim() || undefined,
+        durationSec: media.durationSec,
+        forceRefresh: true,
+      });
+
+      if (result.status === 'found' && result.lyrics) {
+        await updateMediaMetadata(media.id, {
+          lyrics: result.lyrics,
+          lyricsSource: 'letras',
+        });
+        setDraft(result.lyrics);
+        setLetrasUrlInput('');
+        setHelperOpen(false);
+        setLrclibNotice({
+          tone: 'success',
+          message: `Letra obtida diretamente do Letras.mus.br (${result.matchedTitle || media.title}${
+            result.matchedArtist ? ` — ${result.matchedArtist}` : ''
+          }) e limpa de repetições.`,
+        });
+        pushToast('Letra obtida do Letras.mus.br ✓', 'success');
+      } else if (result.status === 'offline') {
+        setLrclibNotice({
+          tone: 'warning',
+          message: 'Você está offline. Conecte-se para consultar o Letras.mus.br ou importe um arquivo .LRC/.TXT.',
+        });
+      } else {
+        setLrclibNotice({
+          tone: result.status === 'blocked' ? 'warning' : 'info',
+          message:
+            result.reason ||
+            'Não foi possível ler automaticamente. Abra a música no Letras.mus.br e cole a letra.',
+          openUrl: result.directUrl || searchLinks.letrasUrl,
+          openLabel: 'Abrir no Letras.mus.br',
+        });
+      }
+    } finally {
+      setLetrasBusy(false);
+    }
+  };
+
+  const handleCleanRepeats = async () => {
+    const raw = media.lyrics ?? '';
+    if (!raw.trim()) return;
+    const cleaned = dedupeRepeatedLyrics(raw);
+    if (cleaned.removedCount === 0) {
+      pushToast('Nenhuma repetição excessiva encontrada nesta letra.', 'info');
+      return;
+    }
+    await updateMediaMetadata(media.id, {
+      lyrics: cleaned.text,
+      lyricsSource: media.lyricsSource || 'manual',
+    });
+    setDraft(cleaned.text);
+    pushToast(`${cleaned.removedCount} linha(s) repetida(s) removida(s) ✓`, 'success');
+  };
+
   const applyAndSavePastedLyrics = async (
     rawText: string,
     bypassSuspicion = false,
@@ -201,13 +272,17 @@ export const LyricsPanel: React.FC<LyricsPanelProps> = ({ media, accentHex }) =>
       return;
     }
     setSuspicionWarning(null);
-    await updateMediaMetadata(media.id, { lyrics: rawText, lyricsSource: source });
-    setDraft(rawText);
+    const cleaned = dedupeRepeatedLyrics(rawText);
+    const finalLyrics = cleaned.text || rawText;
+    await updateMediaMetadata(media.id, { lyrics: finalLyrics, lyricsSource: source });
+    setDraft(finalLyrics);
     setHelperOpen(false);
     setClipboardReturnPrompt(false);
     if (openSyncAfter) {
       setEditing(true);
       pushToast('Letra salva e carregada no sincronizador LRC.', 'info');
+    } else if (cleaned.removedCount > 0) {
+      pushToast(`Letra salva (${cleaned.removedCount} repetição(ões) removida(s)) ✓`, 'success');
     } else {
       pushToast('Letra vinculada ✓ e indexada automaticamente para próximas execuções.', 'success');
     }
@@ -351,14 +426,37 @@ export const LyricsPanel: React.FC<LyricsPanelProps> = ({ media, accentHex }) =>
           />
           <button
             type="button"
-            disabled={lrclibBusy}
-            onClick={() => void handleAutoFetchLrclib(parsedLines.length > 0)}
+            disabled={letrasBusy}
+            onClick={() => void handleFetchLetras()}
             className="px-2.5 py-1 rounded-lg text-[11px] font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-60"
             style={{ backgroundColor: 'var(--nm-accent)', color: 'var(--nm-accent-btn-text)' }}
           >
-            {lrclibBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
-            {parsedLines.length > 0 ? 'Atualizar LRCLIB' : 'Buscar LRCLIB'}
+            {letrasBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
+            Letras.mus.br
           </button>
+
+          <button
+            type="button"
+            disabled={lrclibBusy}
+            onClick={() => void handleAutoFetchLrclib(parsedLines.length > 0)}
+            className="px-2.5 py-1 rounded-lg border text-[11px] font-medium flex items-center gap-1 cursor-pointer disabled:opacity-60"
+            style={{ borderColor: 'var(--nm-border-subtle)', color: 'var(--nm-text)' }}
+          >
+            {lrclibBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+            {parsedLines.length > 0 ? 'Atualizar LRCLIB' : 'LRCLIB'}
+          </button>
+
+          {parsedLines.length > 0 && (
+            <button
+              type="button"
+              onClick={() => void handleCleanRepeats()}
+              className="px-2.5 py-1 rounded-lg border text-[11px] font-medium flex items-center gap-1 cursor-pointer"
+              style={{ borderColor: 'var(--nm-border-subtle)', color: 'var(--nm-text)' }}
+              title="Remover linhas e estrofes repetidas em excesso"
+            >
+              Limpar repetições
+            </button>
+          )}
 
           <button
             type="button"
@@ -498,7 +596,7 @@ export const LyricsPanel: React.FC<LyricsPanelProps> = ({ media, accentHex }) =>
 
       {lrclibNotice && (
         <div
-          className="rounded-xl border px-3 py-2 flex items-center justify-between gap-2 text-[11px]"
+          className="rounded-xl border px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px]"
           style={{
             backgroundColor: 'var(--nm-surface-muted)',
             borderColor:
@@ -510,17 +608,32 @@ export const LyricsPanel: React.FC<LyricsPanelProps> = ({ media, accentHex }) =>
             color: 'var(--nm-text-secondary)',
           }}
         >
-          <span className="flex items-center gap-1.5">
+          <span className="flex items-center gap-1.5 min-w-0">
             {lrclibNotice.tone === 'warning' && <WifiOff className="w-3.5 h-3.5 shrink-0" />}
-            {lrclibNotice.message}
+            <span>{lrclibNotice.message}</span>
           </span>
-          <button
-            type="button"
-            onClick={() => setLrclibNotice(null)}
-            className="text-[10px] underline cursor-pointer shrink-0"
-          >
-            Ocultar
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {lrclibNotice.openUrl && (
+              <a
+                href={lrclibNotice.openUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => setAwaitingExternalReturn(true)}
+                className="px-2 py-0.5 rounded-md font-semibold inline-flex items-center gap-1"
+                style={{ backgroundColor: 'var(--nm-accent)', color: 'var(--nm-accent-btn-text)' }}
+              >
+                <ExternalLink className="w-3 h-3" />
+                {lrclibNotice.openLabel || 'Abrir site'}
+              </a>
+            )}
+            <button
+              type="button"
+              onClick={() => setLrclibNotice(null)}
+              className="text-[10px] underline cursor-pointer shrink-0"
+            >
+              Ocultar
+            </button>
+          </div>
         </div>
       )}
 
@@ -593,13 +706,33 @@ export const LyricsPanel: React.FC<LyricsPanelProps> = ({ media, accentHex }) =>
               Buscar &amp; Colar Letra — {media.artist} · {media.title}
             </span>
             <div className="flex flex-wrap items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => handleOpenExternalSearch(searchLinks.googleUrl)}
-                className="px-2.5 py-1 rounded-lg text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
+              <a
+                href={searchLinks.letrasDirectUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => setAwaitingExternalReturn(true)}
+                className="px-2.5 py-1 rounded-lg text-[11px] font-semibold flex items-center gap-1"
                 style={{ backgroundColor: 'var(--nm-accent)', color: 'var(--nm-accent-btn-text)' }}
               >
                 <ExternalLink className="w-3 h-3" />
+                Letras.mus.br
+              </a>
+              <a
+                href={searchLinks.letrasUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => setAwaitingExternalReturn(true)}
+                className="px-2 py-1 rounded-lg border text-[11px] flex items-center gap-1"
+                style={{ borderColor: 'var(--nm-border-subtle)', color: 'var(--nm-text)' }}
+              >
+                Pesquisar no Letras
+              </a>
+              <button
+                type="button"
+                onClick={() => handleOpenExternalSearch(searchLinks.googleUrl)}
+                className="px-2 py-1 rounded-lg border text-[11px] flex items-center gap-1 cursor-pointer"
+                style={{ borderColor: 'var(--nm-border-subtle)' }}
+              >
                 Google
               </button>
               <button
@@ -686,9 +819,31 @@ export const LyricsPanel: React.FC<LyricsPanelProps> = ({ media, accentHex }) =>
             </div>
           )}
 
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="url"
+              value={letrasUrlInput}
+              onChange={(e) => setLetrasUrlInput(e.target.value)}
+              placeholder="Cole o link da música (https://www.letras.mus.br/...)"
+              aria-label="Link da música no Letras.mus.br"
+              className="flex-1 min-w-[200px] rounded-lg border px-2.5 py-1.5 text-[11px] outline-none"
+              style={{ backgroundColor: 'var(--nm-bg)', borderColor: 'var(--nm-border-subtle)', color: 'var(--nm-text)' }}
+            />
+            <button
+              type="button"
+              disabled={letrasBusy || !letrasUrlInput.trim()}
+              onClick={() => void handleFetchLetras(letrasUrlInput)}
+              className="px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+              style={{ borderColor: 'var(--nm-accent-bright)', color: highlightColor }}
+            >
+              {letrasBusy ? <Loader2 className="w-3 h-3 animate-spin" /> : <Download className="w-3 h-3" />}
+              Importar link
+            </button>
+          </div>
+
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-[11px]" style={{ color: 'var(--nm-text-secondary)' }}>
-              Busque a letra, copie e cole aqui. Timestamps <code>[mm:ss.xx]</code> ativam karaokê; texto simples pode ser sincronizado depois.
+              Busque no <strong>Letras.mus.br</strong>, copie e cole aqui — repetições em excesso são removidas automaticamente.
             </p>
             <button
               type="button"
@@ -849,18 +1004,39 @@ export const LyricsPanel: React.FC<LyricsPanelProps> = ({ media, accentHex }) =>
             Nenhuma letra vinculada a &ldquo;{media.title}&rdquo;
           </p>
           <p className="text-[11px] max-w-sm">
-            Consulte letras sincronizadas no LRCLIB (com cache offline), importe um arquivo .LRC/.TXT ou adicione manualmente.
+            Busque diretamente no <strong>Letras.mus.br</strong> (fonte principal), sincronize via LRCLIB, importe um arquivo .LRC/.TXT ou adicione manualmente.
           </p>
           <div className="mt-1 flex flex-wrap items-center justify-center gap-2">
             <button
               type="button"
-              disabled={lrclibBusy}
-              onClick={() => void handleAutoFetchLrclib(true)}
+              disabled={letrasBusy}
+              onClick={() => void handleFetchLetras()}
               className="px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-60"
               style={{ backgroundColor: 'var(--nm-accent)', color: 'var(--nm-accent-btn-text)' }}
             >
-              {lrclibBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
-              Buscar no LRCLIB
+              {letrasBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
+              Buscar no Letras.mus.br
+            </button>
+            <a
+              href={searchLinks.letrasDirectUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() => setAwaitingExternalReturn(true)}
+              className="px-3 py-1.5 rounded-lg border text-xs font-medium flex items-center gap-1"
+              style={{ borderColor: 'var(--nm-border-subtle)', color: 'var(--nm-text)' }}
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+              Abrir no Letras.mus.br
+            </a>
+            <button
+              type="button"
+              disabled={lrclibBusy}
+              onClick={() => void handleAutoFetchLrclib(true)}
+              className="px-3 py-1.5 rounded-lg border text-xs font-medium flex items-center gap-1 cursor-pointer disabled:opacity-60"
+              style={{ borderColor: 'var(--nm-border-subtle)', color: 'var(--nm-text)' }}
+            >
+              {lrclibBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+              LRCLIB
             </button>
             <button
               type="button"

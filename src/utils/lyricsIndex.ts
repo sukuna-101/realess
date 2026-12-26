@@ -1,12 +1,13 @@
 import { normalizeSearchText } from './classifier';
-import { parseLyricsDocument } from './lyrics';
+import { buildLetrasUrls } from './letrasParser';
+import { dedupeRepeatedLyrics, parseLyricsDocument } from './lyrics';
 import { isGenericAlbumName, isGenericArtistName } from './metadataHelpers';
 import { computeNormalizedSimilarity } from './metadataLookup';
 
 const LYRICS_INDEX_KEY = 'nexus_lyrics_auto_index_v1';
 const LYRICS_MISS_CACHE_KEY = 'nexus_lyrics_lrclib_miss_v1';
 
-export type LyricsOriginSource = 'embedded' | 'lrc-file' | 'lrclib' | 'manual' | 'ai';
+export type LyricsOriginSource = 'embedded' | 'lrc-file' | 'letras' | 'lrclib' | 'manual' | 'ai';
 
 export interface IndexedLyricsRecord {
   key: string;
@@ -36,9 +37,20 @@ export interface LrclibFetchResult {
   status: 'found' | 'not-found' | 'instrumental' | 'offline' | 'invalid-metadata' | 'error';
   lyrics?: string;
   synced?: boolean;
-  source?: 'lrclib' | 'cache';
+  source?: 'letras' | 'lrclib' | 'cache';
   matchedTitle?: string;
   matchedArtist?: string;
+  reason?: string;
+}
+
+export interface LetrasFetchResult {
+  status: 'found' | 'blocked' | 'not-found' | 'offline' | 'invalid-metadata' | 'error';
+  lyrics?: string;
+  source?: 'letras' | 'cache';
+  matchedTitle?: string;
+  matchedArtist?: string;
+  directUrl: string;
+  searchUrl: string;
   reason?: string;
 }
 
@@ -106,10 +118,11 @@ export function indexTrackLyrics(
   const tNorm = normalizeSearchText(title);
   if (!tNorm) return;
 
+  const cleanedLyrics = dedupeRepeatedLyrics(trimmed).text || trimmed;
   const key = makeTrackIndexKey(artist, title);
   const map = loadIndexMap();
   const list = Array.isArray(map[key]) ? [...map[key]] : [];
-  const parsed = parseLyricsDocument(trimmed);
+  const parsed = parseLyricsDocument(cleanedLyrics);
   const entry: IndexedLyricsRecord = {
     key,
     artistNorm: normalizeSearchText(artist),
@@ -118,7 +131,7 @@ export function indexTrackLyrics(
     titleDisplay: title.trim(),
     source,
     durationSec: Math.round(durationSec || 0),
-    lyrics: trimmed,
+    lyrics: cleanedLyrics,
     hasTimedLines: parsed.hasTimedLines,
     updatedAt: Date.now(),
   };
@@ -146,8 +159,12 @@ export function findIndexedLyrics(
   const tNorm = normalizeSearchText(title);
   if (!tNorm) return undefined;
   const map = loadIndexMap();
+  const hasRealArtist = Boolean(artist && !isGenericArtistName(artist));
   const exactKey = makeTrackIndexKey(artist, title);
-  const candidates = map[exactKey] ?? map[makeTrackIndexKey('', title)] ?? [];
+  // Never leak another artist's lyrics onto a track that has a known artist name
+  const candidates = hasRealArtist
+    ? (map[exactKey] ?? [])
+    : (map[exactKey] ?? map[makeTrackIndexKey('', title)] ?? []);
   const dur = Math.round(durationSec || 0);
 
   return candidates.find(
@@ -264,11 +281,12 @@ export async function fetchLyricsFromLrclib(
         }
         const rawLyrics = (track.syncedLyrics || track.plainLyrics || '').trim();
         if (rawLyrics && isLrclibCandidateValid({ title: cleanTitle, artist: cleanArtist, durationSec }, track)) {
+          const cleanLyrics = dedupeRepeatedLyrics(rawLyrics).text || rawLyrics;
           const synced = Boolean(track.syncedLyrics?.trim());
-          indexTrackLyrics(cleanArtist || track.artistName || '', cleanTitle, durationSec, rawLyrics, 'lrclib');
+          indexTrackLyrics(cleanArtist || track.artistName || '', cleanTitle, durationSec, cleanLyrics, 'lrclib');
           return {
             status: 'found',
-            lyrics: rawLyrics,
+            lyrics: cleanLyrics,
             synced,
             source: 'lrclib',
             matchedTitle: track.trackName || cleanTitle,
@@ -300,17 +318,18 @@ export async function fetchLyricsFromLrclib(
 
     if (withLyrics) {
       const rawLyrics = (withLyrics.syncedLyrics || withLyrics.plainLyrics || '').trim();
+      const cleanLyrics = dedupeRepeatedLyrics(rawLyrics).text || rawLyrics;
       const synced = Boolean(withLyrics.syncedLyrics?.trim());
       indexTrackLyrics(
         cleanArtist || withLyrics.artistName || '',
         cleanTitle,
         durationSec,
-        rawLyrics,
+        cleanLyrics,
         'lrclib'
       );
       return {
         status: 'found',
-        lyrics: rawLyrics,
+        lyrics: cleanLyrics,
         synced,
         source: 'lrclib',
         matchedTitle: withLyrics.trackName || cleanTitle,
@@ -361,17 +380,153 @@ export function evaluatePastedLyricsSuspicion(rawText: string): {
   return { suspicious: false };
 }
 
+/**
+ * Queries https://www.letras.mus.br/ through the app's /api/lyrics/letras proxy route.
+ * Falls back honestly with directUrl/searchUrl if Letras.mus.br blocks automated access or when offline.
+ */
+export async function fetchLyricsFromLetras(
+  opts: {
+    title: string;
+    artist?: string;
+    url?: string;
+    durationSec?: number;
+    forceRefresh?: boolean;
+  },
+  fetchFn: typeof fetch = fetch
+): Promise<LetrasFetchResult> {
+  const cleanTitle = opts.title.trim();
+  const cleanArtist = opts.artist && !isGenericArtistName(opts.artist) ? opts.artist.trim() : '';
+  const durationSec = Math.round(opts.durationSec || 0);
+  const { directUrl, searchUrl } = buildLetrasUrls(cleanArtist, cleanTitle);
+
+  if (!cleanTitle && !opts.url?.trim()) {
+    return {
+      status: 'invalid-metadata',
+      directUrl,
+      searchUrl,
+      reason: 'Título ou link do Letras.mus.br ausente.',
+    };
+  }
+
+  if (!opts.forceRefresh && !opts.url?.trim()) {
+    const cached = findIndexedLyrics(cleanArtist, cleanTitle, durationSec);
+    if (cached && cached.source === 'letras') {
+      return {
+        status: 'found',
+        lyrics: cached.lyrics,
+        source: 'cache',
+        matchedTitle: cached.titleDisplay || cleanTitle,
+        matchedArtist: cached.artistDisplay || cleanArtist,
+        directUrl,
+        searchUrl,
+      };
+    }
+  }
+
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return {
+      status: 'offline',
+      directUrl,
+      searchUrl,
+      reason: 'Sem conexão com a internet para consultar Letras.mus.br.',
+    };
+  }
+
+  try {
+    const params = new URLSearchParams();
+    if (opts.url?.trim()) {
+      params.set('url', opts.url.trim());
+    } else {
+      if (cleanArtist) params.set('artist', cleanArtist);
+      params.set('title', cleanTitle);
+    }
+
+    const res = await fetchFn(`/api/lyrics/letras?${params.toString()}`, {
+      headers: { Accept: 'application/json' },
+    });
+
+    if (!res.ok) {
+      return {
+        status: 'blocked',
+        directUrl,
+        searchUrl,
+        reason: 'Consulta direta indisponível neste modo. Abra a música no Letras.mus.br para copiar.',
+      };
+    }
+
+    const data = (await res.json()) as {
+      status?: string;
+      lyrics?: string;
+      matchedTitle?: string;
+      matchedArtist?: string;
+      directUrl?: string;
+      searchUrl?: string;
+      reason?: string;
+    };
+
+    if (data.status === 'found' && typeof data.lyrics === 'string' && data.lyrics.trim()) {
+      const cleaned = dedupeRepeatedLyrics(data.lyrics).text || data.lyrics.trim();
+      indexTrackLyrics(
+        cleanArtist || data.matchedArtist || '',
+        cleanTitle || data.matchedTitle || '',
+        durationSec,
+        cleaned,
+        'letras'
+      );
+      return {
+        status: 'found',
+        lyrics: cleaned,
+        source: 'letras',
+        matchedTitle: data.matchedTitle || cleanTitle,
+        matchedArtist: data.matchedArtist || cleanArtist,
+        directUrl: data.directUrl || directUrl,
+        searchUrl: data.searchUrl || searchUrl,
+      };
+    }
+
+    if (data.status === 'blocked') {
+      return {
+        status: 'blocked',
+        directUrl: data.directUrl || directUrl,
+        searchUrl: data.searchUrl || searchUrl,
+        reason:
+          data.reason ||
+          'O Letras.mus.br bloqueou a leitura automática agora. Abra a página no botão abaixo e cole a letra.',
+      };
+    }
+
+    return {
+      status: data.status === 'error' ? 'error' : 'not-found',
+      directUrl: data.directUrl || directUrl,
+      searchUrl: data.searchUrl || searchUrl,
+      reason: data.reason || 'Letra não encontrada no endereço exato do Letras.mus.br.',
+    };
+  } catch {
+    return {
+      status: 'blocked',
+      directUrl,
+      searchUrl,
+      reason: 'Serviço proxy indisponível (modo offline/app instalado). Abra o Letras.mus.br diretamente.',
+    };
+  }
+}
+
 export function buildLyricsSearchLinks(artist: string, title: string): {
+  letrasDirectUrl: string;
+  letrasUrl: string;
   googleUrl: string;
   geniusUrl: string;
   vagalumeUrl: string;
 } {
   const cleanArtist =
     normalizeSearchText(artist) === 'artista desconhecido' ? '' : artist.trim();
+  const { directUrl: letrasDirectUrl, searchUrl: letrasUrl } = buildLetrasUrls(cleanArtist, title.trim());
   const query = [cleanArtist, title.trim()].filter(Boolean).join(' ');
-  const qGoogle = encodeURIComponent(`letra ${query}`.trim());
+  const qGoogle = encodeURIComponent(`site:letras.mus.br ${query}`.trim());
   const qSimple = encodeURIComponent(query);
   return {
+    letrasDirectUrl,
+    letrasUrl,
     googleUrl: `https://www.google.com/search?q=${qGoogle}`,
     geniusUrl: `https://genius.com/search?q=${qSimple}`,
     vagalumeUrl: `https://www.vagalume.com.br/search.php?q=${qSimple}`,

@@ -41,7 +41,154 @@ export function sortLyricsChronologically(lines: LyricLine[]): LyricLine[] {
   });
 }
 
-export function parseLyricsDocument(raw: string): ParsedLyricsDocument {
+function normalizeLineForDedupe(text: string): string {
+  return text
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9\s]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Removes duplicate LRC entries (same timestamp + same line) and collapses runaway
+ * consecutive identical lines (> 2 in a row) while preserving genuine chorus progression.
+ */
+export function dedupeLyricsLines(lines: LyricLine[], maxConsecutiveRepeats = 2): {
+  lines: LyricLine[];
+  removedCount: number;
+} {
+  const out: LyricLine[] = [];
+  let removedCount = 0;
+  let lastNorm = '';
+  let consecutiveCount = 0;
+
+  for (const line of lines) {
+    const norm = normalizeLineForDedupe(line.text);
+    const prev = out[out.length - 1];
+
+    // Exact duplicate timed entry (same text within 0.25s)
+    if (
+      prev &&
+      line.timeSec !== null &&
+      prev.timeSec !== null &&
+      Math.abs(line.timeSec - prev.timeSec) <= 0.25 &&
+      norm === normalizeLineForDedupe(prev.text)
+    ) {
+      removedCount += 1;
+      continue;
+    }
+
+    if (norm && norm === lastNorm) {
+      consecutiveCount += 1;
+      if (consecutiveCount > maxConsecutiveRepeats) {
+        removedCount += 1;
+        continue;
+      }
+    } else {
+      lastNorm = norm;
+      consecutiveCount = 1;
+    }
+
+    out.push(line);
+  }
+
+  return { lines: out, removedCount };
+}
+
+/**
+ * Cleans raw lyrics text (plain or LRC) by removing duplicate timestamps, runaway repeated
+ * consecutive lines, and exact back-to-back duplicate stanzas in plain lyrics.
+ */
+export function dedupeRepeatedLyrics(raw: string): {
+  text: string;
+  removedCount: number;
+} {
+  const clean = raw.replace(/\r\n/g, '\n').trim();
+  if (!clean) return { text: '', removedCount: 0 };
+
+  const hasLrcTags = /\[\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?\]/.test(clean);
+  if (hasLrcTags) {
+    const doc = parseLyricsDocument(clean, { skipDedupe: true });
+    const deduped = dedupeLyricsLines(doc.lines, 1);
+    if (deduped.removedCount === 0) return { text: clean, removedCount: 0 };
+    return {
+      text: exportLyricsToLrc(
+        deduped.lines,
+        doc.metadata.title,
+        doc.metadata.artist,
+        doc.metadata.album,
+        doc.metadata.offsetMs
+      ),
+      removedCount: deduped.removedCount,
+    };
+  }
+
+  // Plain text: collapse back-to-back duplicate stanzas and runaway repeated lines
+  const stanzas = clean
+    .split(/\n\s*\n/)
+    .map((block) =>
+      block
+        .split('\n')
+        .map((l) => l.trim())
+        .filter(Boolean)
+    )
+    .filter((block) => block.length > 0);
+
+  const keptStanzas: string[][] = [];
+  let removedCount = 0;
+  let prevStanzaSig = '';
+
+  for (const block of stanzas) {
+    const cleanedBlock: string[] = [];
+    let lastNorm = '';
+    let streak = 0;
+    for (const line of block) {
+      const norm = normalizeLineForDedupe(line);
+      if (norm && norm === lastNorm) {
+        streak += 1;
+        if (streak > 2) {
+          removedCount += 1;
+          continue;
+        }
+      } else {
+        lastNorm = norm;
+        streak = 1;
+      }
+      cleanedBlock.push(line);
+    }
+
+    const sig = cleanedBlock.map(normalizeLineForDedupe).filter(Boolean).join('|');
+    if (cleanedBlock.length >= 2 && sig && sig === prevStanzaSig) {
+      removedCount += cleanedBlock.length;
+      continue;
+    }
+    prevStanzaSig = sig;
+    keptStanzas.push(cleanedBlock);
+  }
+
+  // Also collapse if the entire plain lyric is just one repeated block pasted twice
+  if (keptStanzas.length >= 2 && keptStanzas.length % 2 === 0) {
+    const half = keptStanzas.length / 2;
+    const firstSig = keptStanzas.slice(0, half).map((b) => b.map(normalizeLineForDedupe).join('|')).join('||');
+    const secondSig = keptStanzas.slice(half).map((b) => b.map(normalizeLineForDedupe).join('|')).join('||');
+    if (firstSig && firstSig === secondSig) {
+      removedCount += keptStanzas.slice(half).reduce((acc, b) => acc + b.length, 0);
+      keptStanzas.splice(half);
+    }
+  }
+
+  return {
+    text: keptStanzas.map((b) => b.join('\n')).join('\n\n').trim(),
+    removedCount,
+  };
+}
+
+export function parseLyricsDocument(
+  raw: string,
+  opts?: { skipDedupe?: boolean }
+): ParsedLyricsDocument {
   const clean = raw.replace(/\r\n/g, '\n').trim();
   if (!clean) return { lines: [], metadata: {}, hasTimedLines: false };
 
@@ -90,8 +237,10 @@ export function parseLyricsDocument(raw: string): ParsedLyricsDocument {
   }
 
   const hasTimedLines = parsed.some((l) => l.timeSec !== null);
+  const ordered = hasTimedLines ? sortLyricsChronologically(parsed) : parsed;
+  const lines = opts?.skipDedupe ? ordered : dedupeLyricsLines(ordered, 2).lines;
   return {
-    lines: hasTimedLines ? sortLyricsChronologically(parsed) : parsed,
+    lines,
     metadata,
     hasTimedLines,
   };

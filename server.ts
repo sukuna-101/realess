@@ -17,6 +17,12 @@ import {
   SessionPermissions,
   TransferRole,
 } from './src/utils/transferSecurity';
+import {
+  buildLetrasUrls,
+  isValidLetrasUrl,
+  parseLetrasHtml,
+} from './src/utils/letrasParser';
+import { dedupeRepeatedLyrics } from './src/utils/lyrics';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -140,6 +146,172 @@ async function startServer() {
   // Healthcheck
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, activeSessions: sessions.size });
+  });
+
+  // Safe Letras.mus.br lyrics proxy (strict host allowlist, size limit, plain-text extraction only)
+  const MAX_LYRICS_HTML_BYTES = 1_500_000;
+  app.get('/api/lyrics/letras', async (req, res) => {
+    const rawUrl = String(req.query.url || '').trim();
+    const artist = String(req.query.artist || '').trim().slice(0, 140);
+    const title = String(req.query.title || '').trim().slice(0, 180);
+
+    const links = buildLetrasUrls(artist, title);
+    let targetUrl = '';
+
+    if (rawUrl) {
+      if (!isValidLetrasUrl(rawUrl)) {
+        res.status(400).json({
+          status: 'invalid-request',
+          reason: 'Informe um link válido de https://www.letras.mus.br/.',
+          directUrl: links.directUrl,
+          searchUrl: links.searchUrl,
+        });
+        return;
+      }
+      targetUrl = rawUrl;
+    } else if (title) {
+      targetUrl = links.directUrl;
+    } else {
+      res.status(400).json({
+        status: 'invalid-request',
+        reason: 'Título ou link do Letras.mus.br obrigatório.',
+        directUrl: 'https://www.letras.mus.br/',
+        searchUrl: 'https://www.letras.mus.br/',
+      });
+      return;
+    }
+
+    if (!isValidLetrasUrl(targetUrl) || targetUrl.includes('?q=')) {
+      res.json({
+        status: 'not-found',
+        reason: 'Informe artista e título (ou cole o link direto da música no Letras.mus.br).',
+        directUrl: links.directUrl,
+        searchUrl: links.searchUrl,
+      });
+      return;
+    }
+
+    try {
+      const response = await fetch(targetUrl, {
+        method: 'GET',
+        redirect: 'manual',
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+          Accept: 'text/html,application/xhtml+xml',
+          'Accept-Language': 'pt-BR,pt;q=0.9,en;q=0.7',
+        },
+        signal: AbortSignal.timeout(7000),
+      });
+
+      if (response.status === 403 || response.status === 429) {
+        res.json({
+          status: 'blocked',
+          reason:
+            'O Letras.mus.br bloqueou a leitura automática neste servidor (HTTP ' +
+            response.status +
+            '). Abra a música diretamente no site para copiar a letra.',
+          directUrl: targetUrl,
+          searchUrl: links.searchUrl,
+        });
+        return;
+      }
+
+      if (response.status >= 300 && response.status < 400) {
+        const location = response.headers.get('location') || '';
+        const resolved = location.startsWith('http')
+          ? location
+          : new URL(location, 'https://www.letras.mus.br').toString();
+        if (!isValidLetrasUrl(resolved)) {
+          res.json({
+            status: 'not-found',
+            reason: 'Redirecionamento fora do domínio letras.mus.br ignorado.',
+            directUrl: links.directUrl,
+            searchUrl: links.searchUrl,
+          });
+          return;
+        }
+        res.json({
+          status: 'not-found',
+          reason: 'Página exata redirecionada. Abra o link do Letras.mus.br ou cole a URL da faixa.',
+          directUrl: resolved,
+          searchUrl: links.searchUrl,
+        });
+        return;
+      }
+
+      if (response.status === 404) {
+        res.json({
+          status: 'not-found',
+          reason: 'Música não encontrada nesse endereço do Letras.mus.br.',
+          directUrl: targetUrl,
+          searchUrl: links.searchUrl,
+        });
+        return;
+      }
+
+      if (!response.ok) {
+        res.json({
+          status: 'error',
+          reason: `Letras.mus.br retornou HTTP ${response.status}.`,
+          directUrl: targetUrl,
+          searchUrl: links.searchUrl,
+        });
+        return;
+      }
+
+      const contentLength = Number(response.headers.get('content-length') || '0');
+      if (Number.isFinite(contentLength) && contentLength > MAX_LYRICS_HTML_BYTES) {
+        res.status(502).json({
+          status: 'error',
+          reason: 'Resposta excedeu o limite de tamanho permitido.',
+          directUrl: targetUrl,
+          searchUrl: links.searchUrl,
+        });
+        return;
+      }
+
+      const html = await response.text();
+      if (html.length > MAX_LYRICS_HTML_BYTES) {
+        res.status(502).json({
+          status: 'error',
+          reason: 'Página excedeu o limite de tamanho permitido.',
+          directUrl: targetUrl,
+          searchUrl: links.searchUrl,
+        });
+        return;
+      }
+
+      const parsed = parseLetrasHtml(html);
+      if (!parsed) {
+        res.json({
+          status: 'not-found',
+          reason: 'Não foi possível localizar o bloco da letra nessa página do Letras.mus.br.',
+          directUrl: targetUrl,
+          searchUrl: links.searchUrl,
+        });
+        return;
+      }
+
+      const cleaned = dedupeRepeatedLyrics(parsed.lyrics);
+      res.json({
+        status: 'found',
+        lyrics: cleaned.text,
+        source: 'letras',
+        matchedTitle: parsed.title || title || 'Música',
+        matchedArtist: parsed.artist || artist || '',
+        url: targetUrl,
+        directUrl: targetUrl,
+        searchUrl: links.searchUrl,
+      });
+    } catch {
+      res.json({
+        status: 'error',
+        reason: 'Tempo esgotado ou falha de rede ao consultar https://www.letras.mus.br/.',
+        directUrl: targetUrl,
+        searchUrl: links.searchUrl,
+      });
+    }
   });
 
   // Create ephemeral 6-digit PIN LAN transfer session

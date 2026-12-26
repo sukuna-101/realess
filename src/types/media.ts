@@ -193,7 +193,7 @@ export interface MediaItem {
   technical: MediaTechnicalInfo;
   textPreview?: string;
   lyrics?: string;
-  lyricsSource?: 'embedded' | 'lrc-file' | 'lrclib' | 'manual' | 'ai';
+  lyricsSource?: 'embedded' | 'lrc-file' | 'letras' | 'lrclib' | 'manual' | 'ai';
   lyricsOffsetSec?: number;
   linkedMvMediaId?: string;
   attachedDocumentIds?: string[];

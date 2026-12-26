@@ -1,0 +1,576 @@
+package app.nexusmedia.plugins
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.appwidget.AppWidgetManager
+import android.content.BroadcastReceiver
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.os.Build
+import android.os.IBinder
+import android.os.PowerManager
+import android.provider.Settings
+import android.support.v4.media.MediaMetadataCompat
+import android.support.v4.media.session.MediaSessionCompat
+import android.support.v4.media.session.PlaybackStateCompat
+import android.util.Base64
+import androidx.core.app.NotificationCompat
+import androidx.media.app.NotificationCompat.MediaStyle
+import app.nexusmedia.widgets.NexusCompactWidgetProvider
+import app.nexusmedia.widgets.NexusCustomWidgetProvider
+import app.nexusmedia.widgets.NexusExpandedWidgetProvider
+import app.nexusmedia.widgets.NexusHorizontalWidgetProvider
+import app.nexusmedia.widgets.NexusMinimalWidgetProvider
+import app.nexusmedia.widgets.NexusDarkRomanceWidgetProvider
+import com.getcapacitor.JSObject
+import com.getcapacitor.Plugin
+import com.getcapacitor.PluginCall
+import com.getcapacitor.PluginMethod
+import com.getcapacitor.annotation.CapacitorPlugin
+import java.io.InputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.Executors
+
+/**
+ * NEXUS MEDIA Master 2.0 Android Playback Plugin:
+ * - Foreground Media Service with real MediaSessionCompat + MediaStyle notification
+ * - Lock screen & notification controls (prev / play-pause / next / favorite / seek)
+ * - Dynamic artwork loading (data URI, content URI, file URI, or http/https)
+ * - Real-time sync with all 6 Home Screen Widget styles + customizable widget prefs
+ * - Battery optimization exemption helper (Xiaomi Redmi / MIUI / HyperOS friendly)
+ */
+@CapacitorPlugin(name = "NexusPlayback")
+class NexusPlaybackPlugin : Plugin() {
+
+    companion object {
+        const val PREFS_WIDGET = "nexus_player_widget_state"
+        const val KEY_TITLE = "title"
+        const val KEY_ARTIST = "artist"
+        const val KEY_ALBUM = "album"
+        const val KEY_COVER_URL = "coverUrl"
+        const val KEY_IS_PLAYING = "isPlaying"
+        const val KEY_IS_FAVORITE = "isFavorite"
+        const val KEY_POSITION_SEC = "positionSec"
+        const val KEY_DURATION_SEC = "durationSec"
+
+        // Custom widget personalization keys
+        const val KEY_CUSTOM_BG = "customBgColor"
+        const val KEY_CUSTOM_ACCENT = "customAccentColor"
+        const val KEY_CUSTOM_TEXT = "customTextColor"
+        const val KEY_CUSTOM_ALPHA = "customBgOpacity" // 30..100
+        const val KEY_CUSTOM_SHOW_ALBUM = "customShowAlbum"
+        const val KEY_CUSTOM_SHOW_PROGRESS = "customShowProgress"
+        const val KEY_CUSTOM_SHOW_FAV = "customShowFav"
+
+        // Media action broadcast constants
+        const val ACTION_PREV = "app.nexusmedia.action.PREV"
+        const val ACTION_TOGGLE = "app.nexusmedia.action.TOGGLE"
+        const val ACTION_PLAY = "app.nexusmedia.action.PLAY"
+        const val ACTION_PAUSE = "app.nexusmedia.action.PAUSE"
+        const val ACTION_NEXT = "app.nexusmedia.action.NEXT"
+        const val ACTION_LIKE = "app.nexusmedia.action.LIKE"
+        const val ACTION_SEEK = "app.nexusmedia.action.SEEK"
+
+        @Volatile
+        private var instance: NexusPlaybackPlugin? = null
+
+        @Volatile
+        var cachedCoverUrl: String? = null
+
+        @Volatile
+        var cachedCoverBitmap: Bitmap? = null
+
+        fun dispatchMediaAction(action: String, value: Double? = null) {
+            val plugin = instance ?: return
+            val payload = JSObject().put("action", action)
+            if (value != null) payload.put("value", value)
+            plugin.notifyListeners("mediaAction", payload, true)
+        }
+
+        fun refreshAllWidgets(ctx: Context) {
+            val manager = AppWidgetManager.getInstance(ctx)
+            val providers = listOf(
+                NexusCompactWidgetProvider::class.java,
+                NexusHorizontalWidgetProvider::class.java,
+                NexusExpandedWidgetProvider::class.java,
+                NexusMinimalWidgetProvider::class.java,
+                NexusDarkRomanceWidgetProvider::class.java,
+                NexusCustomWidgetProvider::class.java,
+            )
+            for (provider in providers) {
+                try {
+                    val ids = manager.getAppWidgetIds(ComponentName(ctx, provider))
+                    if (ids.isNotEmpty()) {
+                        val updateIntent = Intent(ctx, provider).apply {
+                            action = AppWidgetManager.ACTION_APPWIDGET_UPDATE
+                            putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids)
+                        }
+                        ctx.sendBroadcast(updateIntent)
+                    }
+                } catch (_: Exception) {
+                    // Ignore missing provider during partial setup
+                }
+            }
+        }
+    }
+
+    override fun load() {
+        super.load()
+        instance = this
+    }
+
+    override fun handleOnDestroy() {
+        if (instance === this) instance = null
+        super.handleOnDestroy()
+    }
+
+    @PluginMethod
+    fun updatePlaybackState(call: PluginCall) {
+        val title = call.getString("title") ?: "NEXUS MEDIA"
+        val artist = call.getString("artist") ?: ""
+        val album = call.getString("album") ?: ""
+        val coverUrl = call.getString("coverUrl") ?: ""
+        val isPlaying = call.getBoolean("isPlaying") ?: false
+        val isFavorite = call.getBoolean("isFavorite") ?: false
+        val positionSec = call.getDouble("positionSec") ?: 0.0
+        val durationSec = call.getDouble("durationSec") ?: 0.0
+
+        val prefs = context.getSharedPreferences(PREFS_WIDGET, Context.MODE_PRIVATE)
+        prefs.edit()
+            .putString(KEY_TITLE, title)
+            .putString(KEY_ARTIST, artist)
+            .putString(KEY_ALBUM, album)
+            .putString(KEY_COVER_URL, coverUrl)
+            .putBoolean(KEY_IS_PLAYING, isPlaying)
+            .putBoolean(KEY_IS_FAVORITE, isFavorite)
+            .putFloat(KEY_POSITION_SEC, positionSec.toFloat())
+            .putFloat(KEY_DURATION_SEC, durationSec.toFloat())
+            .apply()
+
+        val svcIntent = Intent(context, NexusPlaybackForegroundService::class.java).apply {
+            putExtra(KEY_TITLE, title)
+            putExtra(KEY_ARTIST, artist)
+            putExtra(KEY_ALBUM, album)
+            putExtra(KEY_COVER_URL, coverUrl)
+            putExtra(KEY_IS_PLAYING, isPlaying)
+            putExtra(KEY_IS_FAVORITE, isFavorite)
+            putExtra(KEY_POSITION_SEC, positionSec)
+            putExtra(KEY_DURATION_SEC, durationSec)
+        }
+        try {
+            if (isPlaying && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(svcIntent)
+            } else {
+                context.startService(svcIntent)
+            }
+        } catch (_: Exception) {
+            // Avoid crashing WebView if OEM blocks background service start
+        }
+
+        refreshAllWidgets(context)
+        call.resolve()
+    }
+
+    @PluginMethod
+    fun setWidgetConfig(call: PluginCall) {
+        val prefs = context.getSharedPreferences(PREFS_WIDGET, Context.MODE_PRIVATE)
+        val editor = prefs.edit()
+        call.getString("bgColor")?.let { editor.putString(KEY_CUSTOM_BG, it) }
+        call.getString("accentColor")?.let { editor.putString(KEY_CUSTOM_ACCENT, it) }
+        call.getString("textColor")?.let { editor.putString(KEY_CUSTOM_TEXT, it) }
+        call.getInt("bgOpacity")?.let { editor.putInt(KEY_CUSTOM_ALPHA, it.coerceIn(30, 100)) }
+        call.getBoolean("showAlbum")?.let { editor.putBoolean(KEY_CUSTOM_SHOW_ALBUM, it) }
+        call.getBoolean("showProgress")?.let { editor.putBoolean(KEY_CUSTOM_SHOW_PROGRESS, it) }
+        call.getBoolean("showFavorite")?.let { editor.putBoolean(KEY_CUSTOM_SHOW_FAV, it) }
+        editor.apply()
+
+        refreshAllWidgets(context)
+        call.resolve(JSObject().put("saved", true))
+    }
+
+    @PluginMethod
+    fun refreshWidgets(call: PluginCall) {
+        refreshAllWidgets(context)
+        call.resolve()
+    }
+
+    @PluginMethod
+    fun isIgnoringBatteryOptimizations(call: PluginCall) {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val ignoring = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && pm != null) {
+            pm.isIgnoringBatteryOptimizations(context.packageName)
+        } else {
+            true
+        }
+        call.resolve(JSObject().put("ignoring", ignoring))
+    }
+
+    @PluginMethod
+    fun requestBatteryOptimizationExemption(call: PluginCall) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            call.resolve(JSObject().put("requested", false).put("alreadyIgnoring", true))
+            return
+        }
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        if (pm != null && pm.isIgnoringBatteryOptimizations(context.packageName)) {
+            call.resolve(JSObject().put("requested", false).put("alreadyIgnoring", true))
+            return
+        }
+        try {
+            val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                data = Uri.parse("package:${context.packageName}")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            call.resolve(JSObject().put("requested", true).put("alreadyIgnoring", false))
+        } catch (_: Exception) {
+            call.resolve(JSObject().put("requested", false).put("alreadyIgnoring", false))
+        }
+    }
+}
+
+/**
+ * Receives notification and Home Screen Widget button clicks and relays them back to the app.
+ */
+class NexusMediaActionReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        when (intent.action) {
+            NexusPlaybackPlugin.ACTION_PREV -> NexusPlaybackPlugin.dispatchMediaAction("prev")
+            NexusPlaybackPlugin.ACTION_NEXT -> NexusPlaybackPlugin.dispatchMediaAction("next")
+            NexusPlaybackPlugin.ACTION_PLAY -> NexusPlaybackPlugin.dispatchMediaAction("play")
+            NexusPlaybackPlugin.ACTION_PAUSE -> NexusPlaybackPlugin.dispatchMediaAction("pause")
+            NexusPlaybackPlugin.ACTION_TOGGLE -> {
+                val prefs = context.getSharedPreferences(NexusPlaybackPlugin.PREFS_WIDGET, Context.MODE_PRIVATE)
+                val currentlyPlaying = prefs.getBoolean(NexusPlaybackPlugin.KEY_IS_PLAYING, false)
+                prefs.edit().putBoolean(NexusPlaybackPlugin.KEY_IS_PLAYING, !currentlyPlaying).apply()
+                NexusPlaybackPlugin.dispatchMediaAction("toggle")
+                NexusPlaybackPlugin.refreshAllWidgets(context)
+            }
+            NexusPlaybackPlugin.ACTION_LIKE -> {
+                val prefs = context.getSharedPreferences(NexusPlaybackPlugin.PREFS_WIDGET, Context.MODE_PRIVATE)
+                val fav = prefs.getBoolean(NexusPlaybackPlugin.KEY_IS_FAVORITE, false)
+                prefs.edit().putBoolean(NexusPlaybackPlugin.KEY_IS_FAVORITE, !fav).apply()
+                NexusPlaybackPlugin.dispatchMediaAction("like")
+                NexusPlaybackPlugin.refreshAllWidgets(context)
+            }
+        }
+    }
+}
+
+class NexusPlaybackForegroundService : Service() {
+    companion object {
+        private const val CHANNEL_ID = "nexus_media_playback_channel"
+        private const val NOTIFICATION_ID = 4102
+    }
+
+    private var mediaSession: MediaSessionCompat? = null
+    private val artExecutor = Executors.newSingleThreadExecutor()
+    private var lastTitle = "NEXUS MEDIA"
+    private var lastArtist = ""
+    private var lastAlbum = ""
+    private var lastIsPlaying = false
+    private var lastIsFavorite = false
+    private var lastPositionSec = 0.0
+    private var lastDurationSec = 0.0
+    private var lastArtwork: Bitmap? = null
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        ensureChannel()
+        initMediaSession()
+    }
+
+    override fun onDestroy() {
+        artExecutor.shutdownNow()
+        try {
+            mediaSession?.isActive = false
+            mediaSession?.release()
+        } catch (_: Exception) {
+            // ignore
+        }
+        mediaSession = null
+        super.onDestroy()
+    }
+
+    private fun initMediaSession() {
+        try {
+            val session = MediaSessionCompat(this, "NexusMediaSession").apply {
+                setCallback(object : MediaSessionCompat.Callback() {
+                    override fun onPlay() {
+                        NexusPlaybackPlugin.dispatchMediaAction("play")
+                    }
+
+                    override fun onPause() {
+                        NexusPlaybackPlugin.dispatchMediaAction("pause")
+                    }
+
+                    override fun onSkipToNext() {
+                        NexusPlaybackPlugin.dispatchMediaAction("next")
+                    }
+
+                    override fun onSkipToPrevious() {
+                        NexusPlaybackPlugin.dispatchMediaAction("prev")
+                    }
+
+                    override fun onSeekTo(pos: Long) {
+                        NexusPlaybackPlugin.dispatchMediaAction("seek", pos / 1000.0)
+                    }
+
+                    override fun onStop() {
+                        NexusPlaybackPlugin.dispatchMediaAction("pause")
+                    }
+                })
+                isActive = true
+            }
+            mediaSession = session
+        } catch (_: Exception) {
+            mediaSession = null
+        }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        lastTitle = intent?.getStringExtra(NexusPlaybackPlugin.KEY_TITLE) ?: "NEXUS MEDIA"
+        lastArtist = intent?.getStringExtra(NexusPlaybackPlugin.KEY_ARTIST) ?: ""
+        lastAlbum = intent?.getStringExtra(NexusPlaybackPlugin.KEY_ALBUM) ?: ""
+        val coverUrl = intent?.getStringExtra(NexusPlaybackPlugin.KEY_COVER_URL).orEmpty()
+        lastIsPlaying = intent?.getBooleanExtra(NexusPlaybackPlugin.KEY_IS_PLAYING, false) ?: false
+        lastIsFavorite = intent?.getBooleanExtra(NexusPlaybackPlugin.KEY_IS_FAVORITE, false) ?: false
+        lastPositionSec = intent?.getDoubleExtra(NexusPlaybackPlugin.KEY_POSITION_SEC, 0.0) ?: 0.0
+        lastDurationSec = intent?.getDoubleExtra(NexusPlaybackPlugin.KEY_DURATION_SEC, 0.0) ?: 0.0
+
+        updateMediaSessionMetadata()
+        publishNotification()
+
+        if (coverUrl.isNotBlank() && coverUrl != NexusPlaybackPlugin.cachedCoverUrl) {
+            loadArtworkAsync(coverUrl)
+        } else if (coverUrl.isBlank()) {
+            lastArtwork = null
+            NexusPlaybackPlugin.cachedCoverUrl = null
+            NexusPlaybackPlugin.cachedCoverBitmap = null
+        } else {
+            lastArtwork = NexusPlaybackPlugin.cachedCoverBitmap
+        }
+
+        if (!lastIsPlaying) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                stopForeground(STOP_FOREGROUND_DETACH)
+            } else {
+                @Suppress("DEPRECATION")
+                stopForeground(false)
+            }
+        }
+        return START_STICKY
+    }
+
+    private fun loadArtworkAsync(rawUrl: String) {
+        artExecutor.execute {
+            val bitmap = decodeArtworkSafely(rawUrl)
+            if (bitmap != null) {
+                NexusPlaybackPlugin.cachedCoverUrl = rawUrl
+                NexusPlaybackPlugin.cachedCoverBitmap = bitmap
+                lastArtwork = bitmap
+                updateMediaSessionMetadata()
+                publishNotification()
+                NexusPlaybackPlugin.refreshAllWidgets(this)
+            }
+        }
+    }
+
+    private fun decodeArtworkSafely(rawUrl: String): Bitmap? {
+        return try {
+            val bytesStream: InputStream? = when {
+                rawUrl.startsWith("data:image/") -> {
+                    val comma = rawUrl.indexOf(',')
+                    if (comma < 0) return null
+                    val decoded = Base64.decode(rawUrl.substring(comma + 1), Base64.DEFAULT)
+                    decoded.inputStream()
+                }
+                rawUrl.startsWith("content://") || rawUrl.startsWith("file://") -> {
+                    contentResolver.openInputStream(Uri.parse(rawUrl))
+                }
+                rawUrl.startsWith("http://") || rawUrl.startsWith("https://") -> {
+                    val conn = URL(rawUrl).openConnection() as HttpURLConnection
+                    conn.connectTimeout = 4000
+                    conn.readTimeout = 4000
+                    conn.inputStream
+                }
+                else -> null
+            }
+            bytesStream?.use { stream ->
+                val raw = BitmapFactory.decodeStream(stream) ?: return null
+                // Downscale to <= 512px to stay lightweight for RemoteViews & notifications
+                val maxSide = 512
+                if (raw.width <= maxSide && raw.height <= maxSide) {
+                    raw
+                } else {
+                    val ratio = minOf(maxSide.toFloat() / raw.width, maxSide.toFloat() / raw.height)
+                    val w = (raw.width * ratio).toInt().coerceAtLeast(1)
+                    val h = (raw.height * ratio).toInt().coerceAtLeast(1)
+                    val scaled = Bitmap.createScaledBitmap(raw, w, h, true)
+                    if (scaled !== raw) raw.recycle()
+                    scaled
+                }
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun updateMediaSessionMetadata() {
+        val session = mediaSession ?: return
+        try {
+            val metaBuilder = MediaMetadataCompat.Builder()
+                .putString(MediaMetadataCompat.METADATA_KEY_TITLE, lastTitle)
+                .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, lastArtist)
+                .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, lastAlbum)
+            if (lastDurationSec > 0) {
+                metaBuilder.putLong(MediaMetadataCompat.METADATA_KEY_DURATION, (lastDurationSec * 1000).toLong())
+            }
+            lastArtwork?.let {
+                metaBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, it)
+                metaBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_DISPLAY_ICON, it)
+            }
+            session.setMetadata(metaBuilder.build())
+
+            val state = if (lastIsPlaying) PlaybackStateCompat.STATE_PLAYING else PlaybackStateCompat.STATE_PAUSED
+            val actions = PlaybackStateCompat.ACTION_PLAY or
+                PlaybackStateCompat.ACTION_PAUSE or
+                PlaybackStateCompat.ACTION_PLAY_PAUSE or
+                PlaybackStateCompat.ACTION_SKIP_TO_NEXT or
+                PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS or
+                PlaybackStateCompat.ACTION_SEEK_TO or
+                PlaybackStateCompat.ACTION_STOP
+            session.setPlaybackState(
+                PlaybackStateCompat.Builder()
+                    .setActions(actions)
+                    .setState(state, (lastPositionSec * 1000).toLong(), if (lastIsPlaying) 1.0f else 0.0f)
+                    .build()
+            )
+        } catch (_: Exception) {
+            // ignore
+        }
+    }
+
+    private fun publishNotification() {
+        val notification = buildNotification()
+        try {
+            if (lastIsPlaying) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    startForeground(
+                        NOTIFICATION_ID,
+                        notification,
+                        android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                    )
+                } else {
+                    startForeground(NOTIFICATION_ID, notification)
+                }
+            } else {
+                val nm = getSystemService(NotificationManager::class.java)
+                nm?.notify(NOTIFICATION_ID, notification)
+            }
+        } catch (_: Exception) {
+            try {
+                val nm = getSystemService(NotificationManager::class.java)
+                nm?.notify(NOTIFICATION_ID, notification)
+            } catch (_: Exception) {
+                // ignore
+            }
+        }
+    }
+
+    private fun actionPendingIntent(action: String, requestCode: Int): PendingIntent {
+        val intent = Intent(this, NexusMediaActionReceiver::class.java).apply {
+            this.action = action
+        }
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        } else {
+            PendingIntent.FLAG_UPDATE_CURRENT
+        }
+        return PendingIntent.getBroadcast(this, requestCode, intent, flags)
+    }
+
+    private fun ensureChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "Reprodução de Mídia",
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = "Player na tela de bloqueio e controles de reprodução do NEXUS MEDIA."
+                setShowBadge(false)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            }
+            val nm = getSystemService(NotificationManager::class.java)
+            nm?.createNotificationChannel(channel)
+        }
+    }
+
+    private fun buildNotification(): Notification {
+        val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
+        val pendingFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        } else {
+            PendingIntent.FLAG_UPDATE_CURRENT
+        }
+        val contentIntent = launchIntent?.let {
+            PendingIntent.getActivity(this, 0, it, pendingFlags)
+        }
+
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(if (lastIsPlaying) android.R.drawable.ic_media_play else android.R.drawable.ic_media_pause)
+            .setContentTitle(lastTitle)
+            .setContentText(
+                when {
+                    lastArtist.isNotBlank() && lastAlbum.isNotBlank() -> "$lastArtist · $lastAlbum"
+                    lastArtist.isNotBlank() -> lastArtist
+                    lastIsPlaying -> "Reproduzindo"
+                    else -> "Pausado"
+                }
+            )
+            .setSubText("NEXUS MEDIA")
+            .setContentIntent(contentIntent)
+            .setOngoing(lastIsPlaying)
+            .setOnlyAlertOnce(true)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .addAction(
+                android.R.drawable.ic_media_previous,
+                "Anterior",
+                actionPendingIntent(NexusPlaybackPlugin.ACTION_PREV, 101)
+            )
+            .addAction(
+                if (lastIsPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
+                if (lastIsPlaying) "Pausar" else "Reproduzir",
+                actionPendingIntent(NexusPlaybackPlugin.ACTION_TOGGLE, 102)
+            )
+            .addAction(
+                android.R.drawable.ic_media_next,
+                "Próxima",
+                actionPendingIntent(NexusPlaybackPlugin.ACTION_NEXT, 103)
+            )
+            .addAction(
+                if (lastIsFavorite) android.R.drawable.btn_star_big_on else android.R.drawable.btn_star_big_off,
+                if (lastIsFavorite) "Descurtir" else "Curtir",
+                actionPendingIntent(NexusPlaybackPlugin.ACTION_LIKE, 104)
+            )
+
+        lastArtwork?.let { builder.setLargeIcon(it) }
+
+        val style = MediaStyle().setShowActionsInCompactView(0, 1, 2)
+        mediaSession?.sessionToken?.let { style.setMediaSession(it) }
+        builder.setStyle(style)
+
+        return builder.build()
+    }
+}

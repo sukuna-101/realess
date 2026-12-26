@@ -86,7 +86,7 @@ import {
 } from '../utils/eqPresets';
 import { migrateLegacySeedData } from '../utils/libraryMigration';
 import { inferMetadataFromFilename } from '../utils/filenameInference';
-import { fetchLyricsFromLrclib, findIndexedLyrics, indexTrackLyrics } from '../utils/lyricsIndex';
+import { fetchLyricsFromLetras, fetchLyricsFromLrclib, findIndexedLyrics, indexTrackLyrics } from '../utils/lyricsIndex';
 import { isGenericAlbumName, isGenericArtistName } from '../utils/metadataHelpers';
 import {
   computeEffectiveCrossfadeSec,
@@ -994,12 +994,31 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           setLibrary((prev) => prev.map((m) => (m.id === item.id ? playableItem : m)));
           void storageDb.saveMedia(playableItem);
         } else if (!item.isSeed && (settingsRef.current.autoFetchLyricsOnline ?? true)) {
-          void fetchLyricsFromLrclib({
+          void fetchLyricsFromLetras({
             title: item.title,
             artist: item.artist,
-            album: item.album,
             durationSec: item.durationSec,
-          }).then((lrclibRes) => {
+          }).then(async (letrasRes) => {
+            if (letrasRes.status === 'found' && letrasRes.lyrics) {
+              const target = libraryRef.current.find((m) => m.id === item.id);
+              if (target && !target.lyrics) {
+                const enriched: MediaItem = {
+                  ...target,
+                  lyrics: letrasRes.lyrics,
+                  lyricsSource: 'letras',
+                };
+                setLibrary((prev) => prev.map((m) => (m.id === item.id ? enriched : m)));
+                void storageDb.saveMedia(enriched);
+              }
+              return;
+            }
+            // Fallback to LRCLIB (automatically deduplicated) when Letras.mus.br blocks or has no exact slug
+            const lrclibRes = await fetchLyricsFromLrclib({
+              title: item.title,
+              artist: item.artist,
+              album: item.album,
+              durationSec: item.durationSec,
+            });
             if (lrclibRes.status === 'found' && lrclibRes.lyrics) {
               const target = libraryRef.current.find((m) => m.id === item.id);
               if (target && !target.lyrics) {

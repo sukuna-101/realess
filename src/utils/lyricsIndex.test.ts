@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   buildLyricsSearchLinks,
   evaluatePastedLyricsSuspicion,
+  fetchLyricsFromLetras,
   fetchLyricsFromLrclib,
   findIndexedLyrics,
   getLyricsHistory,
@@ -27,9 +28,11 @@ function installMockLocalStorage() {
   };
 }
 
-test('buildLyricsSearchLinks creates encoded Google, Genius and Vagalume URLs', () => {
+test('buildLyricsSearchLinks creates Letras.mus.br, Google, Genius and Vagalume URLs', () => {
   const links = buildLyricsSearchLinks('Mr.Kitty', 'After Dark');
-  assert.ok(links.googleUrl.includes('Mr.Kitty'));
+  assert.ok(links.letrasDirectUrl.startsWith('https://www.letras.mus.br/'));
+  assert.ok(links.letrasUrl.startsWith('https://www.letras.mus.br/?q='));
+  assert.ok(links.googleUrl.includes('letras.mus.br'));
   assert.ok(links.googleUrl.includes('After%20Dark'));
   assert.ok(links.geniusUrl.includes('genius.com/search'));
   assert.ok(links.vagalumeUrl.includes('vagalume.com.br/search.php'));
@@ -144,5 +147,49 @@ test('fetchLyricsFromLrclib prefers synced LRC, persists cache/history, and reje
     }
   );
   assert.equal(instRes.status, 'instrumental');
+});
+
+test('findIndexedLyrics does not leak cached lyrics across different artists', () => {
+  installMockLocalStorage();
+  indexTrackLyrics('', 'Intro', 90, 'Primeira faixa sem artista\nSegunda linha', 'manual');
+  assert.ok(findIndexedLyrics('Artista Desconhecido', 'Intro', 90));
+  assert.equal(findIndexedLyrics('Outro Artista', 'Intro', 90), undefined);
+});
+
+test('fetchLyricsFromLetras caches found lyrics and handles blocked responses honestly', async () => {
+  installMockLocalStorage();
+  const okRes = await fetchLyricsFromLetras(
+    { title: 'Tempo Perdido', artist: 'Legião Urbana', durationSec: 302 },
+    async () =>
+      new Response(
+        JSON.stringify({
+          status: 'found',
+          lyrics: 'Todos os dias quando acordo\nNão tenho mais o tempo que passou',
+          matchedTitle: 'Tempo Perdido',
+          matchedArtist: 'Legião Urbana',
+          directUrl: 'https://www.letras.mus.br/legiao-urbana/tempo-perdido/',
+          searchUrl: 'https://www.letras.mus.br/?q=Legi%C3%A3o+Urbana+Tempo+Perdido',
+        }),
+        { status: 200 }
+      )
+  );
+  assert.equal(okRes.status, 'found');
+  assert.equal(okRes.source, 'letras');
+
+  const blockedRes = await fetchLyricsFromLetras(
+    { title: 'Outra Música', artist: 'Outro Artista', forceRefresh: true },
+    async () =>
+      new Response(
+        JSON.stringify({
+          status: 'blocked',
+          reason: 'Acesso bloqueado (HTTP 403)',
+          directUrl: 'https://www.letras.mus.br/outro-artista/outra-musica/',
+          searchUrl: 'https://www.letras.mus.br/?q=Outro+Artista+Outra+M%C3%BAsica',
+        }),
+        { status: 200 }
+      )
+  );
+  assert.equal(blockedRes.status, 'blocked');
+  assert.ok(blockedRes.directUrl.includes('letras.mus.br'));
 });
 
