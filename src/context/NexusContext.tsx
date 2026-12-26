@@ -1309,11 +1309,18 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   useEffect(() => {
     let lastSavedAt = 0;
     let lastMediaPosAt = 0;
+    let lastUiTime = -1;
+    let lastSyncPushAt = 0;
+    let lastSyncTrackId = '';
+    const syncChannel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('nexus-media-sync') : null;
 
     audioEngine.setDeckEventHandlers({
       onTimeUpdate: (t, dur) => {
-        setCurrentTime(t);
         const now = Date.now();
+        if (Math.abs(t - lastUiTime) >= 0.18 || t === 0 || (Number.isFinite(dur) && t >= dur - 0.15)) {
+          lastUiTime = t;
+          setCurrentTime(t);
+        }
 
         const loop = abLoopRef.current;
         if (
@@ -1324,11 +1331,13 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           t >= loop.endSec
         ) {
           audioEngine.seek(loop.startSec);
+          lastUiTime = loop.startSec;
           setCurrentTime(loop.startSec);
           return;
         }
 
-        if (now - lastSavedAt > 900) {
+        // Persist playback position every 4s instead of every 900ms to prevent disk/IDB stutter on mobile
+        if (now - lastSavedAt > 4000) {
           lastSavedAt = now;
           storageDb.savePlaybackState({
             currentId: currentMediaIdRef.current ?? undefined,
@@ -1339,30 +1348,49 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             shuffleOrder: shuffleOrderRef.current,
             repeat: repeatRef.current,
           });
-          const curItem = currentMediaIdRef.current
-            ? libraryRef.current.find((m) => m.id === currentMediaIdRef.current)
-            : undefined;
-          if (curItem) {
+        }
+
+        const curItem = currentMediaIdRef.current
+          ? libraryRef.current.find((m) => m.id === currentMediaIdRef.current)
+          : undefined;
+        if (curItem) {
+          const trackChanged = curItem.id !== lastSyncTrackId;
+          // Broadcast lightweight position ticks every 1s to Float Player (same process memory, no Base64 cover copy!)
+          if (syncChannel && (trackChanged || now - lastSyncPushAt >= 1000)) {
             const payload = {
               title: curItem.title,
               artist: curItem.artist,
               album: curItem.album,
-              coverUrl: curItem.coverUrl,
+              ...(trackChanged ? { coverUrl: curItem.coverUrl } : {}),
+              isPlaying: !audioEngine.getAudioElement().paused,
+              isFavorite: Boolean(curItem.favorite),
+              volume: volumeRef.current,
+              shuffle: shuffleRef.current,
+              repeat: repeatRef.current,
+              positionSec: t,
+              durationSec: dur || curItem.durationSec || 0,
+            };
+            try {
+              syncChannel.postMessage({ type: 'state', payload });
+            } catch {
+              // Ignore restricted BroadcastChannel
+            }
+          }
+          // Throttle native Android/Electron IPC to every 4s during continuous playback & skip redundant coverUrl Base64!
+          if (trackChanged || now - lastSyncPushAt >= 4000) {
+            lastSyncPushAt = now;
+            lastSyncTrackId = curItem.id;
+            void syncNativePlaybackAndWidgets({
+              title: curItem.title,
+              artist: curItem.artist,
+              album: curItem.album,
+              ...(trackChanged ? { coverUrl: curItem.coverUrl } : {}),
               isPlaying: !audioEngine.getAudioElement().paused,
               isFavorite: Boolean(curItem.favorite),
               positionSec: t,
               durationSec: dur || curItem.durationSec || 0,
-            };
-            void syncNativePlaybackAndWidgets(payload);
-            if (typeof BroadcastChannel !== 'undefined') {
-              try {
-                const ch = new BroadcastChannel('nexus-media-sync');
-                ch.postMessage({ type: 'state', payload });
-                ch.close();
-              } catch {
-                // Ignore restricted BroadcastChannel
-              }
-            }
+              positionOnly: !trackChanged,
+            });
           }
         }
 
@@ -1469,6 +1497,10 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       },
       onPlayStateChange: (playing) => setIsPlaying(playing),
     });
+
+    return () => {
+      syncChannel?.close();
+    };
   }, [getBlobForMedia, nextTrack, playItem, pushToast]);
 
   useEffect(() => {
@@ -1510,8 +1542,9 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   }, [currentMedia, isPlaying, nextTrack, prevTrack, seekTo, stopPlayback, togglePlay]);
 
-  // Immediate sync & bidirectional listeners for OS Lock Screen, Widgets, Tray & Desktop Mini Player
+  // Immediate sync & bidirectional listeners for OS Lock Screen, Widgets, Tray & NEXUS FLOAT PLAYER
   useEffect(() => {
+    const ch = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('nexus-media-sync') : null;
     const pushNow = () => {
       if (!currentMedia) return;
       const audio = audioEngine.getAudioElement();
@@ -1522,6 +1555,9 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         coverUrl: currentMedia.coverUrl,
         isPlaying,
         isFavorite: Boolean(currentMedia.favorite),
+        volume: volumeRef.current,
+        shuffle: shuffleRef.current,
+        repeat: repeatRef.current,
         positionSec: Number.isFinite(audio.currentTime) ? audio.currentTime : 0,
         durationSec:
           Number.isFinite(audio.duration) && audio.duration > 0
@@ -1529,11 +1565,9 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             : currentMedia.durationSec || 0,
       };
       void syncNativePlaybackAndWidgets(payload);
-      if (typeof BroadcastChannel !== 'undefined') {
+      if (ch) {
         try {
-          const ch = new BroadcastChannel('nexus-media-sync');
           ch.postMessage({ type: 'state', payload });
-          ch.close();
         } catch {
           // ignore
         }
@@ -1562,6 +1596,17 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         case 'seek':
           if (typeof evt.value === 'number' && Number.isFinite(evt.value)) seekTo(evt.value);
           break;
+        case 'volume':
+          if (typeof evt.value === 'number' && Number.isFinite(evt.value)) {
+            setVolume(Math.max(0, Math.min(1, evt.value)));
+          }
+          break;
+        case 'shuffle':
+          toggleShuffle();
+          break;
+        case 'repeat':
+          cycleRepeat();
+          break;
         case 'like': {
           const favId = currentMediaIdRef.current;
           const target = favId ? libraryRef.current.find((m) => m.id === favId) : undefined;
@@ -1577,7 +1622,6 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     const unsubNative = subscribeNativeMediaActions(handleAction);
 
-    const ch = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('nexus-media-sync') : null;
     if (ch) {
       ch.onmessage = (e) => {
         if (e.data?.type === 'request-state') pushNow();
@@ -1589,7 +1633,7 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       unsubNative();
       ch?.close();
     };
-  }, [currentMedia, isPlaying, nextTrack, prevTrack, seekTo, togglePlay]);
+  }, [currentMedia, cycleRepeat, isPlaying, nextTrack, prevTrack, seekTo, setVolume, togglePlay, toggleShuffle]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {

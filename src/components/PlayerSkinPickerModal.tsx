@@ -22,6 +22,7 @@ const SKIN_OPTIONS: {
   name: string;
   subtitle: string;
 }[] = [
+  { id: 'circular', name: 'Circular Dark Romance', subtitle: 'Anel luminoso roxo, azul e carmesim' },
   { id: 'vinyl', name: 'Vinil Circular', subtitle: 'Disco giratório com anel de progresso' },
   { id: 'square', name: 'Capa Clássica', subtitle: 'Capa quadrada em destaque total' },
   { id: 'aura', name: 'Aura Glow', subtitle: 'Halo colorido dinâmico da capa' },
@@ -85,7 +86,9 @@ export const PlayerSkinPickerModal: React.FC<PlayerSkinPickerModalProps> = ({
                   style={{
                     borderColor: active ? accentHex : 'rgba(255,255,255,0.16)',
                     background:
-                      skin.id === 'aura'
+                      skin.id === 'circular'
+                        ? 'radial-gradient(circle at 50% 34%, rgba(139,92,246,0.34) 0%, rgba(14,18,40,0.92) 48%, #08080C 100%)'
+                        : skin.id === 'aura'
                         ? `radial-gradient(circle at 50% 35%, ${accentHex}66 0%, #0E0B14 68%)`
                         : skin.id === 'minimal'
                         ? 'linear-gradient(180deg, #16161C 0%, #09090D 100%)'
@@ -111,6 +114,43 @@ export const PlayerSkinPickerModal: React.FC<PlayerSkinPickerModalProps> = ({
 
                   {/* Center Artwork Preview according to skin */}
                   <div className="relative z-10 flex-1 flex items-center justify-center my-2">
+                    {skin.id === 'circular' && (
+                      <div className="relative w-32 h-32 rounded-full flex items-center justify-center">
+                        <svg viewBox="0 0 120 120" className="absolute inset-0 w-full h-full">
+                          <defs>
+                            <linearGradient id="nmCircularPreviewGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                              <stop offset="0%" stopColor="#3B82F6" />
+                              <stop offset="50%" stopColor="#8B5CF6" />
+                              <stop offset="100%" stopColor="#FF1E42" />
+                            </linearGradient>
+                          </defs>
+                          <circle cx="60" cy="60" r="56" fill="none" stroke="rgba(139,92,246,0.2)" strokeWidth="4" />
+                          <circle
+                            cx="60"
+                            cy="60"
+                            r="56"
+                            fill="none"
+                            stroke="url(#nmCircularPreviewGrad)"
+                            strokeWidth="4.5"
+                            strokeDasharray="352"
+                            strokeDashoffset="115"
+                            strokeLinecap="round"
+                            transform="rotate(-90 60 60)"
+                          />
+                        </svg>
+                        <div className="w-[98px] h-[98px] rounded-full overflow-hidden border border-white/20 bg-zinc-900 shadow-xl">
+                          {coverUrl ? (
+                            <img src={coverUrl} alt="" className="w-full h-full object-cover" />
+                          ) : (
+                            <div
+                              className="w-full h-full"
+                              style={{ background: 'linear-gradient(135deg, #3B82F6, #6D28D9, #B00020)' }}
+                            />
+                          )}
+                        </div>
+                      </div>
+                    )}
+
                     {skin.id === 'vinyl' && (
                       <div className="relative w-32 h-32 rounded-full flex items-center justify-center">
                         <svg viewBox="0 0 120 120" className="absolute inset-0 w-full h-full">

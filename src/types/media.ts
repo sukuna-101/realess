@@ -475,7 +475,8 @@ export interface AppSettings {
   musicOnlyMode?: boolean;
   floatingLyricsEnabled?: boolean;
   autoBackgroundVideoAudio?: boolean;
-  playerSkin?: 'square' | 'vinyl' | 'minimal' | 'aura';
+  playerSkin?: 'square' | 'vinyl' | 'minimal' | 'aura' | 'circular';
+  miniPlayerStyle?: 'glass' | 'compact' | 'dark-romance';
   playerSeekbarStyle?: 'waveform' | 'classic';
   volumeBoostPercent?: number; // 0..200 real Web Audio gain boost
   customWallpaperUrl?: string;

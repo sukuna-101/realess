@@ -45,6 +45,22 @@ let mainWindow = null;
 let miniWindow = null;
 let tray = null;
 let isQuitting = false;
+const IS_WAYLAND =
+  process.platform === 'linux' &&
+  (process.env.XDG_SESSION_TYPE === 'wayland' || Boolean(process.env.WAYLAND_DISPLAY));
+
+const FLOAT_MODE_SIZES = {
+  compact: { width: 360, height: 108 },
+  expanded: { width: 420, height: 274 },
+  immersive: { width: 440, height: 432 },
+};
+
+const VALID_FLOAT_MODES = new Set(['compact', 'expanded', 'immersive']);
+const VALID_AUTO_OPEN_MODES = new Set(['off', 'minimized', 'background', 'always']);
+const VALID_FLOAT_THEMES = new Set(['dark-romance', 'obsidian', 'purple-night', 'graphite']);
+
+let miniManuallyClosed = false;
+
 let latestPlaybackState = {
   title: 'NEXUS MEDIA',
   artist: '',
@@ -52,6 +68,9 @@ let latestPlaybackState = {
   coverUrl: '',
   isPlaying: false,
   isFavorite: false,
+  volume: 0.85,
+  shuffle: false,
+  repeat: 'off',
   positionSec: 0,
   durationSec: 0,
 };
@@ -59,11 +78,20 @@ let latestPlaybackState = {
 let desktopSettings = {
   alwaysOnTop: true,
   borderless: false,
-  opacity: 0.96,
+  opacity: 0.94,
   keepAliveOnClose: true,
   startMinimized: false,
   autoOpenMiniOnPlay: false,
+  autoOpenMode: 'off',
+  floatMode: 'expanded',
+  floatTheme: 'dark-romance',
+  floatGlowIntensity: 65,
+  floatShowVisualizer: false,
+  floatShowVolume: true,
+  floatShowFavorite: true,
+  floatShowAlbum: true,
   shortcut: 'CommandOrControl+Shift+M',
+  isWayland: IS_WAYLAND,
 };
 
 let windowState = {
@@ -73,19 +101,43 @@ let windowState = {
 };
 
 function sanitizeDesktopSettings(partial, base = desktopSettings) {
-  if (!partial || typeof partial !== 'object') return base;
+  if (!partial || typeof partial !== 'object') return { ...base, isWayland: IS_WAYLAND };
   const next = { ...base };
   if (typeof partial.alwaysOnTop === 'boolean') next.alwaysOnTop = partial.alwaysOnTop;
   if (typeof partial.borderless === 'boolean') next.borderless = partial.borderless;
   if (typeof partial.keepAliveOnClose === 'boolean') next.keepAliveOnClose = partial.keepAliveOnClose;
   if (typeof partial.startMinimized === 'boolean') next.startMinimized = partial.startMinimized;
-  if (typeof partial.autoOpenMiniOnPlay === 'boolean') next.autoOpenMiniOnPlay = partial.autoOpenMiniOnPlay;
+  if (typeof partial.autoOpenMiniOnPlay === 'boolean') {
+    next.autoOpenMiniOnPlay = partial.autoOpenMiniOnPlay;
+    if (partial.autoOpenMiniOnPlay && !partial.autoOpenMode && next.autoOpenMode === 'off') {
+      next.autoOpenMode = 'always';
+    }
+  }
+  if (typeof partial.autoOpenMode === 'string' && VALID_AUTO_OPEN_MODES.has(partial.autoOpenMode)) {
+    next.autoOpenMode = partial.autoOpenMode;
+    next.autoOpenMiniOnPlay = partial.autoOpenMode === 'always';
+  }
+  if (typeof partial.floatMode === 'string' && VALID_FLOAT_MODES.has(partial.floatMode)) {
+    next.floatMode = partial.floatMode;
+    next.borderless = partial.floatMode === 'compact';
+  }
+  if (typeof partial.floatTheme === 'string' && VALID_FLOAT_THEMES.has(partial.floatTheme)) {
+    next.floatTheme = partial.floatTheme;
+  }
+  if (typeof partial.floatGlowIntensity === 'number' && Number.isFinite(partial.floatGlowIntensity)) {
+    next.floatGlowIntensity = Math.max(0, Math.min(100, Math.round(partial.floatGlowIntensity)));
+  }
+  if (typeof partial.floatShowVisualizer === 'boolean') next.floatShowVisualizer = partial.floatShowVisualizer;
+  if (typeof partial.floatShowVolume === 'boolean') next.floatShowVolume = partial.floatShowVolume;
+  if (typeof partial.floatShowFavorite === 'boolean') next.floatShowFavorite = partial.floatShowFavorite;
+  if (typeof partial.floatShowAlbum === 'boolean') next.floatShowAlbum = partial.floatShowAlbum;
   if (typeof partial.opacity === 'number' && Number.isFinite(partial.opacity)) {
     next.opacity = Math.max(0.45, Math.min(1, partial.opacity));
   }
   if (typeof partial.shortcut === 'string' && partial.shortcut.trim().length <= 48) {
     next.shortcut = partial.shortcut.trim() || 'CommandOrControl+Shift+M';
   }
+  next.isWayland = IS_WAYLAND;
   return next;
 }
 
@@ -246,24 +298,50 @@ function broadcastDesktopSettings() {
   }
 }
 
-function createMiniPlayerWindow() {
+function getDefaultMiniBounds(mode = desktopSettings.floatMode || 'expanded') {
+  const size = FLOAT_MODE_SIZES[mode] || FLOAT_MODE_SIZES.expanded;
+  try {
+    const wa = screen.getPrimaryDisplay().workArea;
+    return {
+      x: Math.round(wa.x + wa.width - size.width - 28),
+      y: Math.round(wa.y + wa.height - size.height - 28),
+      width: size.width,
+      height: size.height,
+    };
+  } catch {
+    return { x: undefined, y: undefined, width: size.width, height: size.height };
+  }
+}
+
+function createMiniPlayerWindow(opts = {}) {
+  const inactive = Boolean(opts.inactive);
+  if (!inactive) miniManuallyClosed = false;
+
   if (miniWindow && !miniWindow.isDestroyed()) {
-    miniWindow.show();
-    miniWindow.focus();
+    if (inactive) {
+      if (typeof miniWindow.showInactive === 'function') miniWindow.showInactive();
+      else miniWindow.show();
+    } else {
+      miniWindow.show();
+      miniWindow.focus();
+    }
     return miniWindow;
   }
 
   const iconPath = resolveIconPath();
-  const savedMini = isBoundsVisible(windowState.miniBounds) ? windowState.miniBounds : null;
+  const mode = VALID_FLOAT_MODES.has(desktopSettings.floatMode) ? desktopSettings.floatMode : 'expanded';
+  const modeSize = FLOAT_MODE_SIZES[mode];
+  const savedMini = isBoundsVisible(windowState.miniBounds) ? windowState.miniBounds : getDefaultMiniBounds(mode);
+
   const win = new BrowserWindow({
-    x: savedMini ? savedMini.x : undefined,
-    y: savedMini ? savedMini.y : undefined,
-    width: savedMini ? savedMini.width : desktopSettings.borderless ? 320 : 380,
-    height: savedMini ? savedMini.height : desktopSettings.borderless ? 116 : 168,
-    minWidth: 280,
-    minHeight: 100,
+    x: savedMini.x,
+    y: savedMini.y,
+    width: modeSize.width,
+    height: modeSize.height,
+    minWidth: 300,
+    minHeight: 96,
     maxWidth: 640,
-    maxHeight: 320,
+    maxHeight: 560,
     frame: false,
     transparent: true,
     alwaysOnTop: Boolean(desktopSettings.alwaysOnTop),
@@ -271,7 +349,7 @@ function createMiniPlayerWindow() {
     resizable: true,
     maximizable: false,
     backgroundColor: '#00000000',
-    title: 'NEXUS MEDIA — Mini Player',
+    title: 'NEXUS FLOAT PLAYER',
     icon: iconPath,
     show: false,
     webPreferences: {
@@ -282,11 +360,15 @@ function createMiniPlayerWindow() {
     },
   });
 
-  const clampedOpacity = Math.max(0.45, Math.min(1, Number(desktopSettings.opacity) || 0.96));
+  const clampedOpacity = Math.max(0.45, Math.min(1, Number(desktopSettings.opacity) || 0.94));
   win.setOpacity(clampedOpacity);
 
   win.once('ready-to-show', () => {
-    win.show();
+    if (inactive && typeof win.showInactive === 'function') {
+      win.showInactive();
+    } else {
+      win.show();
+    }
     win.webContents.send('nexus:playback-state', latestPlaybackState);
     win.webContents.send('nexus:desktop-settings', desktopSettings);
   });
@@ -323,14 +405,28 @@ function createMiniPlayerWindow() {
   return win;
 }
 
+function maybeSmartOpenMini(reason) {
+  if (miniManuallyClosed || !latestPlaybackState.isPlaying) return;
+  const mode = desktopSettings.autoOpenMode || (desktopSettings.autoOpenMiniOnPlay ? 'always' : 'off');
+  if (mode === 'off') return;
+  if (mode === 'minimized' && reason !== 'minimized') return;
+  if (mode === 'background' && reason !== 'background' && reason !== 'minimized') return;
+  if (mode === 'always' || mode === reason || (mode === 'background' && reason === 'minimized')) {
+    createMiniPlayerWindow({ inactive: true });
+  }
+}
+
 function toggleMiniPlayer() {
   if (miniWindow && !miniWindow.isDestroyed() && miniWindow.isVisible()) {
+    miniManuallyClosed = true;
     miniWindow.hide();
   } else if (miniWindow && !miniWindow.isDestroyed()) {
+    miniManuallyClosed = false;
     miniWindow.show();
     miniWindow.focus();
   } else {
-    createMiniPlayerWindow();
+    miniManuallyClosed = false;
+    createMiniPlayerWindow({ inactive: false });
   }
 }
 
@@ -408,10 +504,12 @@ function registerIpcHandlers() {
     return true;
   });
   ipcMain.handle('nexus:mini-open', () => {
-    createMiniPlayerWindow();
+    miniManuallyClosed = false;
+    createMiniPlayerWindow({ inactive: false });
     return true;
   });
   ipcMain.handle('nexus:mini-close', () => {
+    miniManuallyClosed = true;
     if (miniWindow && !miniWindow.isDestroyed()) miniWindow.close();
     return true;
   });
@@ -428,15 +526,39 @@ function registerIpcHandlers() {
   });
   ipcMain.handle('nexus:mini-borderless', (_evt, borderless) => {
     desktopSettings.borderless = Boolean(borderless);
+    desktopSettings.floatMode = borderless ? 'compact' : 'expanded';
+    const size = FLOAT_MODE_SIZES[desktopSettings.floatMode];
     if (miniWindow && !miniWindow.isDestroyed()) {
-      miniWindow.setSize(desktopSettings.borderless ? 320 : 380, desktopSettings.borderless ? 116 : 168);
+      miniWindow.setSize(size.width, size.height);
     }
     saveDesktopConfig();
     broadcastDesktopSettings();
     return desktopSettings.borderless;
   });
+  ipcMain.handle('nexus:mini-set-mode', (_evt, rawMode) => {
+    const mode = VALID_FLOAT_MODES.has(rawMode) ? rawMode : 'expanded';
+    desktopSettings.floatMode = mode;
+    desktopSettings.borderless = mode === 'compact';
+    const size = FLOAT_MODE_SIZES[mode];
+    if (miniWindow && !miniWindow.isDestroyed()) {
+      miniWindow.setSize(size.width, size.height);
+    }
+    saveDesktopConfig();
+    broadcastDesktopSettings();
+    return mode;
+  });
+  ipcMain.handle('nexus:mini-reset-position', () => {
+    const mode = VALID_FLOAT_MODES.has(desktopSettings.floatMode) ? desktopSettings.floatMode : 'expanded';
+    const defaults = getDefaultMiniBounds(mode);
+    windowState.miniBounds = defaults;
+    saveWindowState();
+    if (miniWindow && !miniWindow.isDestroyed() && typeof defaults.x === 'number' && typeof defaults.y === 'number') {
+      miniWindow.setBounds(defaults);
+    }
+    return true;
+  });
   ipcMain.handle('nexus:mini-opacity', (_evt, opacity) => {
-    const val = Math.max(0.45, Math.min(1, Number(opacity) || 0.96));
+    const val = Math.max(0.45, Math.min(1, Number(opacity) || 0.94));
     desktopSettings.opacity = val;
     if (miniWindow && !miniWindow.isDestroyed()) miniWindow.setOpacity(val);
     saveDesktopConfig();
@@ -449,6 +571,10 @@ function registerIpcHandlers() {
     if (miniWindow && !miniWindow.isDestroyed()) {
       miniWindow.setAlwaysOnTop(Boolean(desktopSettings.alwaysOnTop));
       miniWindow.setOpacity(desktopSettings.opacity);
+      const size = FLOAT_MODE_SIZES[desktopSettings.floatMode || 'expanded'];
+      if (partial.floatMode && size) {
+        miniWindow.setSize(size.width, size.height);
+      }
     }
     saveDesktopConfig();
     registerShortcuts();
@@ -459,12 +585,16 @@ function registerIpcHandlers() {
   ipcMain.on('nexus:playback-state', (_evt, state) => {
     if (!state || typeof state !== 'object') return;
     const wasPlaying = latestPlaybackState.isPlaying;
+    const prevTitle = latestPlaybackState.title;
     latestPlaybackState = { ...latestPlaybackState, ...state };
     if (miniWindow && !miniWindow.isDestroyed()) {
       miniWindow.webContents.send('nexus:playback-state', latestPlaybackState);
     }
-    if (!wasPlaying && latestPlaybackState.isPlaying && desktopSettings.autoOpenMiniOnPlay) {
-      createMiniPlayerWindow();
+    if (!wasPlaying && latestPlaybackState.isPlaying) {
+      if (latestPlaybackState.title !== prevTitle) {
+        miniManuallyClosed = false;
+      }
+      maybeSmartOpenMini('always');
     }
     refreshTrayMenu();
   });
@@ -513,6 +643,15 @@ function createMainWindow() {
   win.on('maximize', persistMainBounds);
   win.on('unmaximize', persistMainBounds);
 
+  win.on('minimize', () => {
+    maybeSmartOpenMini('minimized');
+  });
+  win.on('blur', () => {
+    if (!win.isDestroyed() && !win.isFocused()) {
+      maybeSmartOpenMini('background');
+    }
+  });
+
   win.once('ready-to-show', () => {
     if (windowState.mainMaximized) {
       win.maximize();
@@ -520,7 +659,7 @@ function createMainWindow() {
     if (!desktopSettings.startMinimized) {
       win.show();
     } else if (!miniWindow) {
-      createMiniPlayerWindow();
+      createMiniPlayerWindow({ inactive: true });
     }
   });
 

@@ -67,6 +67,7 @@ const requiredWidgetInfo = [
   ['nexus_widget_minimal_info.xml', 'widget_nexus_minimal', '146dp', '48dp'],
   ['nexus_widget_dark_romance_info.xml', 'widget_nexus_dark_romance', '250dp', '110dp'],
   ['nexus_widget_custom_info.xml', 'widget_nexus_custom', '250dp', '76dp'],
+  ['nexus_widget_circular_info.xml', 'widget_nexus_circular', '120dp', '120dp'],
 ];
 for (const [xmlFile, layoutName, minW, minH] of requiredWidgetInfo) {
   const xmlPath = path.join(xmlDir, xmlFile);
@@ -167,6 +168,7 @@ if (fs.existsSync(stringsPath)) {
     ['widget_minimal_label', 'NEXUS MEDIA — Minimalista'],
     ['widget_dark_romance_label', 'NEXUS MEDIA — Dark Romance'],
     ['widget_custom_label', 'NEXUS MEDIA — Personalizável'],
+    ['widget_circular_label', 'NEXUS MEDIA — Circular'],
   ];
   for (const [key, label] of widgetLabels) {
     if (!stringsXml.includes(`name="${key}"`)) {
@@ -408,9 +410,36 @@ if (fs.existsSync(manifestPath)) {
                 android:name="android.appwidget.provider"
                 android:resource="@xml/nexus_widget_custom_info" />
         </receiver>
+        <receiver
+            android:name="app.nexusmedia.widgets.NexusCircularWidgetProvider"
+            android:label="@string/widget_circular_label"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/nexus_widget_circular_info" />
+        </receiver>
 `;
   if (!xml.includes('NexusPlaybackForegroundService')) {
     xml = xml.replace('</application>', `${components}    </application>`);
+  } else if (!xml.includes('NexusCircularWidgetProvider')) {
+    xml = xml.replace(
+      '</application>',
+      `        <receiver
+            android:name="app.nexusmedia.widgets.NexusCircularWidgetProvider"
+            android:label="@string/widget_circular_label"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/nexus_widget_circular_info" />
+        </receiver>
+    </application>`
+    );
   }
   fs.writeFileSync(manifestPath, xml, 'utf8');
 
@@ -503,4 +532,4 @@ if (mainActivity) {
   }
 }
 
-console.log(`NEXUS MEDIA Master 2.0 Android patch applied successfully (v${appVersion}, versionCode ${versionCode}, 6 widgets verified).`);
+console.log(`NEXUS MEDIA Master 2.0 Android patch applied successfully (v${appVersion}, versionCode ${versionCode}, 7 widgets verified).`);

@@ -234,6 +234,40 @@ export const MobileExpandedPlayer: React.FC<MobileExpandedPlayerProps> = ({
   };
 
   const renderArtworkStage = () => {
+    if (activeSkin === 'circular') {
+      return (
+        <div
+          className="relative flex items-center justify-center p-4 rounded-full"
+          style={{
+            background:
+              'radial-gradient(circle, rgba(139,92,246,0.26) 0%, rgba(59,130,246,0.14) 48%, rgba(8,8,12,0) 72%)',
+          }}
+        >
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-1 rounded-full border border-white/10"
+            style={{
+              boxShadow: isPlaying
+                ? '0 0 38px rgba(139,92,246,0.28), inset 0 0 24px rgba(176,0,32,0.18)'
+                : '0 0 18px rgba(139,92,246,0.12)',
+            }}
+          />
+          <CircularProgressDial
+            src={coverSrc}
+            alt={currentMedia?.title || 'Capa da música'}
+            currentTime={currentTime}
+            duration={duration}
+            isPlaying={isPlaying}
+            accentColor="#8B5CF6"
+            size={260}
+            disabled={!currentMedia}
+            onSeek={seekTo}
+            onCenterTap={() => void togglePlay()}
+          />
+        </div>
+      );
+    }
+
     if (activeSkin === 'vinyl') {
       return (
         <CircularProgressDial
@@ -617,7 +651,7 @@ export const MobileExpandedPlayer: React.FC<MobileExpandedPlayerProps> = ({
                 </button>
               </div>
 
-              {activeSkin !== 'vinyl' && (
+              {activeSkin !== 'vinyl' && activeSkin !== 'circular' && (
                 <div className="flex items-center justify-between text-[11px] font-mono-tabular px-1" style={{ color: palette.textSecondary }}>
                   <span>{formatDuration(currentTime)}</span>
                   {currentMedia && (

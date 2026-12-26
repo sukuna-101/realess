@@ -525,17 +525,89 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
               </div>
             </section>
 
-            {/* Widgets da Tela Inicial (Android) */}
+            {/* Personalização do Player e Widgets (Android) */}
             <section className="flex flex-col gap-2">
               <h2 className="text-xs font-bold uppercase tracking-wider px-1" style={{ color: palette.textSecondary }}>
-                Widgets da Tela Inicial (6 modelos Android)
+                Personalização do Player e Widgets
               </h2>
               <div
-                className="rounded-2xl p-4 flex flex-col gap-3 text-xs"
+                className="rounded-2xl p-4 flex flex-col gap-3.5 text-xs"
                 style={{ backgroundColor: palette.surface, border: `1px solid ${palette.borderSubtle}` }}
               >
+                <div className="flex flex-col gap-1.5">
+                  <span className="font-semibold text-[11px] uppercase tracking-wider" style={{ color: palette.textSecondary }}>
+                    Estilo do Player Expandido
+                  </span>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(
+                      [
+                        { id: 'circular', label: 'Circular' },
+                        { id: 'vinyl', label: 'Vinil' },
+                        { id: 'square', label: 'Capa' },
+                        { id: 'aura', label: 'Aura Glow' },
+                        { id: 'minimal', label: 'Minimalista' },
+                      ] as const
+                    ).map((opt) => {
+                      const active = (settings.playerSkin ?? 'vinyl') === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            updateSettings({ playerSkin: opt.id });
+                            pushToast(`Estilo do player alterado para ${opt.label}.`, 'success');
+                          }}
+                          className="min-h-[36px] px-2 rounded-xl text-[11px] font-semibold cursor-pointer"
+                          style={{
+                            backgroundColor: active ? palette.accent : palette.surfaceElevated,
+                            color: active ? palette.accentTextOnPrimary : palette.textSecondary,
+                          }}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-1.5">
+                  <span className="font-semibold text-[11px] uppercase tracking-wider" style={{ color: palette.textSecondary }}>
+                    Estilo do Mini Player
+                  </span>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(
+                      [
+                        { id: 'dark-romance', label: 'Dark Romance' },
+                        { id: 'glass', label: 'Vidro' },
+                        { id: 'compact', label: 'Compacto' },
+                      ] as const
+                    ).map((opt) => {
+                      const active = (settings.miniPlayerStyle ?? 'dark-romance') === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            updateSettings({ miniPlayerStyle: opt.id });
+                            pushToast(`Mini player alterado para ${opt.label}.`, 'success');
+                          }}
+                          className="min-h-[36px] px-2 rounded-xl text-[11px] font-semibold cursor-pointer"
+                          style={{
+                            backgroundColor: active ? palette.accent : palette.surfaceElevated,
+                            color: active ? palette.accentTextOnPrimary : palette.textSecondary,
+                          }}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="h-px w-full" style={{ backgroundColor: palette.borderSubtle }} />
+
                 <p style={{ color: palette.textSecondary }}>
-                  Pressione a tela inicial do celular → <b>Widgets → NEXUS MEDIA</b> para escolher entre: Compacto, Horizontal, Expandido, Minimalista, Dark Romance e Personalizável.
+                  Pressione a tela inicial do celular → <b>Widgets → NEXUS MEDIA</b> para escolher entre <b>7 modelos nativos</b>: Compacto, Horizontal, Expandido, Minimalista, Dark Romance, <b>Circular</b> e Personalizável.
                 </p>
                 <div className="grid grid-cols-2 gap-3 pt-1">
                   <label className="flex items-center justify-between gap-2">

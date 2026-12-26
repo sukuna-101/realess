@@ -25,6 +25,7 @@ import android.support.v4.media.session.PlaybackStateCompat
 import android.util.Base64
 import androidx.core.app.NotificationCompat
 import androidx.media.app.NotificationCompat.MediaStyle
+import app.nexusmedia.widgets.NexusCircularWidgetProvider
 import app.nexusmedia.widgets.NexusCompactWidgetProvider
 import app.nexusmedia.widgets.NexusCustomWidgetProvider
 import app.nexusmedia.widgets.NexusExpandedWidgetProvider
@@ -63,6 +64,8 @@ class NexusPlaybackPlugin : Plugin() {
         const val KEY_IS_FAVORITE = "isFavorite"
         const val KEY_POSITION_SEC = "positionSec"
         const val KEY_DURATION_SEC = "durationSec"
+        const val KEY_POSITION_ONLY = "positionOnly"
+        const val KEY_HAS_COVER_EXTRA = "hasCoverExtra"
 
         // Custom widget personalization keys
         const val KEY_CUSTOM_BG = "customBgColor"
@@ -91,6 +94,9 @@ class NexusPlaybackPlugin : Plugin() {
         @Volatile
         var cachedCoverBitmap: Bitmap? = null
 
+        @Volatile
+        private var lastWidgetRefreshAt: Long = 0L
+
         fun dispatchMediaAction(action: String, value: Double? = null) {
             val plugin = instance ?: return
             val payload = JSObject().put("action", action)
@@ -99,6 +105,7 @@ class NexusPlaybackPlugin : Plugin() {
         }
 
         fun refreshAllWidgets(ctx: Context) {
+            lastWidgetRefreshAt = System.currentTimeMillis()
             val manager = AppWidgetManager.getInstance(ctx)
             val providers = listOf(
                 NexusCompactWidgetProvider::class.java,
@@ -107,6 +114,7 @@ class NexusPlaybackPlugin : Plugin() {
                 NexusMinimalWidgetProvider::class.java,
                 NexusDarkRomanceWidgetProvider::class.java,
                 NexusCustomWidgetProvider::class.java,
+                NexusCircularWidgetProvider::class.java,
             )
             for (provider in providers) {
                 try {
@@ -137,39 +145,47 @@ class NexusPlaybackPlugin : Plugin() {
 
     @PluginMethod
     fun updatePlaybackState(call: PluginCall) {
-        val title = call.getString("title") ?: "NEXUS MEDIA"
-        val artist = call.getString("artist") ?: ""
-        val album = call.getString("album") ?: ""
-        val coverUrl = call.getString("coverUrl") ?: ""
-        val isPlaying = call.getBoolean("isPlaying") ?: false
-        val isFavorite = call.getBoolean("isFavorite") ?: false
+        val positionOnly = call.getBoolean("positionOnly") ?: false
+        val prefs = context.getSharedPreferences(PREFS_WIDGET, Context.MODE_PRIVATE)
+        val title = call.getString("title") ?: prefs.getString(KEY_TITLE, "NEXUS MEDIA") ?: "NEXUS MEDIA"
+        val artist = call.getString("artist") ?: prefs.getString(KEY_ARTIST, "") ?: ""
+        val album = call.getString("album") ?: prefs.getString(KEY_ALBUM, "") ?: ""
+        val hasCoverKey = call.data.has("coverUrl") && !call.data.isNull("coverUrl")
+        val rawCoverUrl = if (hasCoverKey) call.getString("coverUrl") ?: "" else (prefs.getString(KEY_COVER_URL, "") ?: "")
+        val isPlaying = call.getBoolean("isPlaying") ?: prefs.getBoolean(KEY_IS_PLAYING, false)
+        val isFavorite = call.getBoolean("isFavorite") ?: prefs.getBoolean(KEY_IS_FAVORITE, false)
         val positionSec = call.getDouble("positionSec") ?: 0.0
         val durationSec = call.getDouble("durationSec") ?: 0.0
 
-        val prefs = context.getSharedPreferences(PREFS_WIDGET, Context.MODE_PRIVATE)
-        prefs.edit()
+        val editor = prefs.edit()
             .putString(KEY_TITLE, title)
             .putString(KEY_ARTIST, artist)
             .putString(KEY_ALBUM, album)
-            .putString(KEY_COVER_URL, coverUrl)
             .putBoolean(KEY_IS_PLAYING, isPlaying)
             .putBoolean(KEY_IS_FAVORITE, isFavorite)
             .putFloat(KEY_POSITION_SEC, positionSec.toFloat())
             .putFloat(KEY_DURATION_SEC, durationSec.toFloat())
-            .apply()
+        if (hasCoverKey) {
+            editor.putString(KEY_COVER_URL, rawCoverUrl)
+        }
+        editor.apply()
 
         val svcIntent = Intent(context, NexusPlaybackForegroundService::class.java).apply {
             putExtra(KEY_TITLE, title)
             putExtra(KEY_ARTIST, artist)
             putExtra(KEY_ALBUM, album)
-            putExtra(KEY_COVER_URL, coverUrl)
+            putExtra(KEY_HAS_COVER_EXTRA, hasCoverKey)
+            if (hasCoverKey) {
+                putExtra(KEY_COVER_URL, rawCoverUrl)
+            }
             putExtra(KEY_IS_PLAYING, isPlaying)
             putExtra(KEY_IS_FAVORITE, isFavorite)
             putExtra(KEY_POSITION_SEC, positionSec)
             putExtra(KEY_DURATION_SEC, durationSec)
+            putExtra(KEY_POSITION_ONLY, positionOnly)
         }
         try {
-            if (isPlaying && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            if (isPlaying && !positionOnly && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(svcIntent)
             } else {
                 context.startService(svcIntent)
@@ -178,7 +194,10 @@ class NexusPlaybackPlugin : Plugin() {
             // Avoid crashing WebView if OEM blocks background service start
         }
 
-        refreshAllWidgets(context)
+        val now = System.currentTimeMillis()
+        if (!positionOnly || now - lastWidgetRefreshAt >= 10_000L) {
+            refreshAllWidgets(context)
+        }
         call.resolve()
     }
 
@@ -346,24 +365,36 @@ class NexusPlaybackForegroundService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        lastTitle = intent?.getStringExtra(NexusPlaybackPlugin.KEY_TITLE) ?: "NEXUS MEDIA"
-        lastArtist = intent?.getStringExtra(NexusPlaybackPlugin.KEY_ARTIST) ?: ""
-        lastAlbum = intent?.getStringExtra(NexusPlaybackPlugin.KEY_ALBUM) ?: ""
+        val positionOnly = intent?.getBooleanExtra(NexusPlaybackPlugin.KEY_POSITION_ONLY, false) ?: false
+        val hasCoverExtra = intent?.getBooleanExtra(NexusPlaybackPlugin.KEY_HAS_COVER_EXTRA, false) ?: false
+        lastTitle = intent?.getStringExtra(NexusPlaybackPlugin.KEY_TITLE) ?: lastTitle
+        lastArtist = intent?.getStringExtra(NexusPlaybackPlugin.KEY_ARTIST) ?: lastArtist
+        lastAlbum = intent?.getStringExtra(NexusPlaybackPlugin.KEY_ALBUM) ?: lastAlbum
         val coverUrl = intent?.getStringExtra(NexusPlaybackPlugin.KEY_COVER_URL).orEmpty()
-        lastIsPlaying = intent?.getBooleanExtra(NexusPlaybackPlugin.KEY_IS_PLAYING, false) ?: false
-        lastIsFavorite = intent?.getBooleanExtra(NexusPlaybackPlugin.KEY_IS_FAVORITE, false) ?: false
-        lastPositionSec = intent?.getDoubleExtra(NexusPlaybackPlugin.KEY_POSITION_SEC, 0.0) ?: 0.0
-        lastDurationSec = intent?.getDoubleExtra(NexusPlaybackPlugin.KEY_DURATION_SEC, 0.0) ?: 0.0
+        lastIsPlaying = intent?.getBooleanExtra(NexusPlaybackPlugin.KEY_IS_PLAYING, lastIsPlaying) ?: lastIsPlaying
+        lastIsFavorite = intent?.getBooleanExtra(NexusPlaybackPlugin.KEY_IS_FAVORITE, lastIsFavorite) ?: lastIsFavorite
+        lastPositionSec = intent?.getDoubleExtra(NexusPlaybackPlugin.KEY_POSITION_SEC, lastPositionSec) ?: lastPositionSec
+        lastDurationSec = intent?.getDoubleExtra(NexusPlaybackPlugin.KEY_DURATION_SEC, lastDurationSec) ?: lastDurationSec
+
+        if (positionOnly) {
+            // Lightweight tick: only update MediaSessionCompat playback position/state (avoids notification churn & audio stutter)
+            updatePlaybackStateOnly()
+            return START_STICKY
+        }
 
         updateMediaSessionMetadata()
         publishNotification()
 
-        if (coverUrl.isNotBlank() && coverUrl != NexusPlaybackPlugin.cachedCoverUrl) {
-            loadArtworkAsync(coverUrl)
-        } else if (coverUrl.isBlank()) {
-            lastArtwork = null
-            NexusPlaybackPlugin.cachedCoverUrl = null
-            NexusPlaybackPlugin.cachedCoverBitmap = null
+        if (hasCoverExtra) {
+            if (coverUrl.isNotBlank() && coverUrl != NexusPlaybackPlugin.cachedCoverUrl) {
+                loadArtworkAsync(coverUrl)
+            } else if (coverUrl.isBlank()) {
+                lastArtwork = null
+                NexusPlaybackPlugin.cachedCoverUrl = null
+                NexusPlaybackPlugin.cachedCoverBitmap = null
+            } else {
+                lastArtwork = NexusPlaybackPlugin.cachedCoverBitmap
+            }
         } else {
             lastArtwork = NexusPlaybackPlugin.cachedCoverBitmap
         }
@@ -377,6 +408,28 @@ class NexusPlaybackForegroundService : Service() {
             }
         }
         return START_STICKY
+    }
+
+    private fun updatePlaybackStateOnly() {
+        val session = mediaSession ?: return
+        try {
+            val state = if (lastIsPlaying) PlaybackStateCompat.STATE_PLAYING else PlaybackStateCompat.STATE_PAUSED
+            val actions = PlaybackStateCompat.ACTION_PLAY or
+                PlaybackStateCompat.ACTION_PAUSE or
+                PlaybackStateCompat.ACTION_PLAY_PAUSE or
+                PlaybackStateCompat.ACTION_SKIP_TO_NEXT or
+                PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS or
+                PlaybackStateCompat.ACTION_SEEK_TO or
+                PlaybackStateCompat.ACTION_STOP
+            session.setPlaybackState(
+                PlaybackStateCompat.Builder()
+                    .setActions(actions)
+                    .setState(state, (lastPositionSec * 1000).toLong(), if (lastIsPlaying) 1.0f else 0.0f)
+                    .build()
+            )
+        } catch (_: Exception) {
+            // ignore
+        }
     }
 
     private fun loadArtworkAsync(rawUrl: String) {

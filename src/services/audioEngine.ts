@@ -66,10 +66,132 @@ class NexusAudioEngine {
   private volumeBoostGain = 1;
   private analyser: AnalyserNode | null = null;
   private peakBuffer: Float32Array<ArrayBuffer> | null = null;
+  private graphSignature = '';
 
   private crossfadeTimer: number | null = null;
   private isCrossfading = false;
   private eventHandlers: DeckEventHandlers = {};
+
+  private isLowPowerMobile(): boolean {
+    if (typeof navigator === 'undefined') return false;
+    return /android|iphone|ipad|ipod|mobile/i.test(navigator.userAgent || '');
+  }
+
+  private ensureConvolver(): ConvolverNode | null {
+    if (!this.ctx) return null;
+    if (!this.convolverNode) {
+      this.convolverNode = this.ctx.createConvolver();
+      this.convolverNode.buffer = createSyntheticImpulseResponse(
+        this.ctx,
+        this.isLowPowerMobile() ? 0.85 : 1.35,
+        2.6
+      );
+    }
+    return this.convolverNode;
+  }
+
+  private rewireDspGraph(options: {
+    eqActive: boolean;
+    mode: EqBandMode;
+    useBassBoost: boolean;
+    useLoudness: boolean;
+    useCompressor: boolean;
+    useReverb: boolean;
+    usePanner: boolean;
+    useLimiter: boolean;
+  }): void {
+    if (!this.ctx || !this.mixBus || !this.preampNode || !this.fadeNode || !this.boostGainNode || !this.analyser) {
+      return;
+    }
+    const sig = [
+      options.eqActive ? options.mode : 0,
+      options.useBassBoost ? 1 : 0,
+      options.useLoudness ? 1 : 0,
+      options.useCompressor ? 1 : 0,
+      options.useReverb ? 1 : 0,
+      options.usePanner ? 1 : 0,
+      options.useLimiter ? 1 : 0,
+    ].join(':');
+    if (sig === this.graphSignature) return;
+    this.graphSignature = sig;
+
+    const nodesToDisconnect: Array<AudioNode | null> = [
+      this.mixBus,
+      this.preampNode,
+      ...this.eqFilters,
+      this.bassBoostFilter,
+      this.loudnessHighFilter,
+      this.compressorNode,
+      this.reverbDryGain,
+      this.reverbWetGain,
+      this.convolverNode,
+      this.reverbMergeGain,
+      this.pannerNode,
+      this.fadeNode,
+      this.boostGainNode,
+      this.limiterNode,
+      this.analyser,
+    ];
+    for (const node of nodesToDisconnect) {
+      try {
+        node?.disconnect();
+      } catch {
+        // Ignore unconnected nodes
+      }
+    }
+
+    let prev: AudioNode = this.mixBus;
+
+    if (options.eqActive) {
+      prev.connect(this.preampNode);
+      prev = this.preampNode;
+      const activeCount = options.mode;
+      for (let i = 0; i < activeCount && i < this.eqFilters.length; i++) {
+        prev.connect(this.eqFilters[i]);
+        prev = this.eqFilters[i];
+      }
+      if (options.useBassBoost && this.bassBoostFilter) {
+        prev.connect(this.bassBoostFilter);
+        prev = this.bassBoostFilter;
+      }
+      if (options.useLoudness && this.loudnessHighFilter) {
+        prev.connect(this.loudnessHighFilter);
+        prev = this.loudnessHighFilter;
+      }
+      if (options.useCompressor && this.compressorNode) {
+        prev.connect(this.compressorNode);
+        prev = this.compressorNode;
+      }
+      if (options.useReverb && this.reverbDryGain && this.reverbWetGain && this.reverbMergeGain) {
+        const convolver = this.ensureConvolver();
+        if (convolver) {
+          prev.connect(this.reverbDryGain);
+          this.reverbDryGain.connect(this.reverbMergeGain);
+          prev.connect(convolver);
+          convolver.connect(this.reverbWetGain);
+          this.reverbWetGain.connect(this.reverbMergeGain);
+          prev = this.reverbMergeGain;
+        }
+      }
+    }
+
+    if (options.usePanner && this.pannerNode) {
+      prev.connect(this.pannerNode);
+      prev = this.pannerNode;
+    }
+
+    prev.connect(this.fadeNode);
+    this.fadeNode.connect(this.boostGainNode);
+    prev = this.boostGainNode;
+
+    if (options.useLimiter && this.limiterNode) {
+      prev.connect(this.limiterNode);
+      prev = this.limiterNode;
+    }
+
+    prev.connect(this.analyser);
+    this.analyser.connect(this.ctx.destination);
+  }
 
   private applyPitchSettingToElement(el: PitchAudioElement): void {
     el.preservesPitch = this.preservesPitch;
@@ -148,7 +270,7 @@ class NexusAudioEngine {
     if (!AudioCtx) return;
 
     try {
-      this.ctx = new AudioCtx();
+      this.ctx = new AudioCtx({ latencyHint: 'playback' });
       this.mixBus = this.ctx.createGain();
       this.mixBus.gain.value = 1;
 
@@ -169,8 +291,8 @@ class NexusAudioEngine {
       this.fadeNode.gain.value = 1;
 
       this.analyser = this.ctx.createAnalyser();
-      this.analyser.fftSize = 2048;
-      this.analyser.smoothingTimeConstant = 0.82;
+      this.analyser.fftSize = this.isLowPowerMobile() ? 512 : 1024;
+      this.analyser.smoothingTimeConstant = 0.8;
       this.peakBuffer = new Float32Array(new ArrayBuffer(this.analyser.fftSize * 4));
 
       this.eqFilters = Array.from({ length: MAX_EQ_SLOTS }, () => {
@@ -200,8 +322,8 @@ class NexusAudioEngine {
       this.compressorNode.attack.value = 0.005;
       this.compressorNode.release.value = 0.16;
 
-      this.convolverNode = this.ctx.createConvolver();
-      this.convolverNode.buffer = createSyntheticImpulseResponse(this.ctx);
+      // Lazy ConvolverNode: never allocate/run heavy FFT convolution until reverb > 0
+      this.convolverNode = null;
       this.reverbDryGain = this.ctx.createGain();
       this.reverbDryGain.gain.value = 1;
       this.reverbWetGain = this.ctx.createGain();
@@ -218,39 +340,21 @@ class NexusAudioEngine {
       this.limiterNode.attack.value = 0.002;
       this.limiterNode.release.value = 0.08;
 
-      let prev: AudioNode = this.mixBus;
-      prev.connect(this.preampNode);
-      prev = this.preampNode;
-
-      for (const f of this.eqFilters) {
-        prev.connect(f);
-        prev = f;
-      }
-
-      prev.connect(this.bassBoostFilter);
-      this.bassBoostFilter.connect(this.loudnessHighFilter);
-      this.loudnessHighFilter.connect(this.compressorNode);
-
-      this.compressorNode.connect(this.reverbDryGain);
-      this.reverbDryGain.connect(this.reverbMergeGain);
-      this.compressorNode.connect(this.convolverNode);
-      this.convolverNode.connect(this.reverbWetGain);
-      this.reverbWetGain.connect(this.reverbMergeGain);
-
-      if (this.pannerNode) {
-        this.reverbMergeGain.connect(this.pannerNode);
-        this.pannerNode.connect(this.fadeNode);
-      } else {
-        this.reverbMergeGain.connect(this.fadeNode);
-      }
-
       this.boostGainNode = this.ctx.createGain();
       this.boostGainNode.gain.value = this.volumeBoostGain;
 
-      this.fadeNode.connect(this.boostGainNode);
-      this.boostGainNode.connect(this.limiterNode);
-      this.limiterNode.connect(this.analyser);
-      this.analyser.connect(this.ctx.destination);
+      // Default straight-through ultra-light graph until EQ/effects are enabled
+      this.graphSignature = '';
+      this.rewireDspGraph({
+        eqActive: false,
+        mode: 10,
+        useBassBoost: false,
+        useLoudness: false,
+        useCompressor: false,
+        useReverb: false,
+        usePanner: false,
+        useLimiter: true,
+      });
     } catch {
       // Fallback to native HTMLAudioElement playback when AudioContext is blocked
     }
@@ -312,8 +416,26 @@ class NexusAudioEngine {
       this.configureFilterSlots(mode);
     }
 
+    const panValue = Math.max(-1, Math.min(1, eq.stereoBalance ?? 0));
+    const usePanner = Boolean(this.pannerNode && Math.abs(panValue) > 0.005);
+    const limitActive = eq.limiterEnabled !== false;
+    const eqActive = Boolean(eq.enabled && !eq.bypassAB);
+    const wet = eqActive ? Math.max(0, Math.min(0.8, eq.reverbLevel ?? 0)) : 0;
+    const useReverb = wet > 0.005;
+
+    this.rewireDspGraph({
+      eqActive,
+      mode,
+      useBassBoost: eqActive && Boolean(eq.bassBoost),
+      useLoudness: eqActive && Boolean(eq.loudness),
+      useCompressor: eqActive && Boolean(eq.compressorEnabled),
+      useReverb,
+      usePanner,
+      useLimiter: limitActive,
+    });
+
     if (this.pannerNode) {
-      this.pannerNode.pan.setTargetAtTime(Math.max(-1, Math.min(1, eq.stereoBalance ?? 0)), now, 0.02);
+      this.pannerNode.pan.setTargetAtTime(panValue, now, 0.02);
     }
 
     if (this.fadeNode) {
@@ -327,14 +449,12 @@ class NexusAudioEngine {
     }
 
     if (this.limiterNode) {
-      const limitActive = eq.limiterEnabled !== false;
       this.limiterNode.threshold.setTargetAtTime(limitActive ? -1.0 : 0, now, 0.02);
       this.limiterNode.ratio.setTargetAtTime(limitActive ? 12 : 1, now, 0.02);
     }
 
-    if (!eq.enabled || eq.bypassAB) {
+    if (!eqActive) {
       this.preampNode.gain.setTargetAtTime(1, now, 0.02);
-      this.eqFilters.forEach((f) => f.gain.setTargetAtTime(0, now, 0.02));
       this.bassBoostFilter?.gain.setTargetAtTime(0, now, 0.02);
       this.loudnessHighFilter?.gain.setTargetAtTime(0, now, 0.02);
       this.compressorNode?.threshold.setTargetAtTime(0, now, 0.02);
@@ -369,7 +489,6 @@ class NexusAudioEngine {
       this.compressorNode.ratio.setTargetAtTime(eq.compressorEnabled ? 4.5 : 1, now, 0.03);
     }
 
-    const wet = Math.max(0, Math.min(0.8, eq.reverbLevel ?? 0));
     this.reverbDryGain?.gain.setTargetAtTime(1 - wet * 0.35, now, 0.03);
     this.reverbWetGain?.gain.setTargetAtTime(wet, now, 0.03);
   }
@@ -434,6 +553,7 @@ class NexusAudioEngine {
 
   public cancelCrossfade(): void {
     if (this.crossfadeTimer !== null) {
+      window.clearTimeout(this.crossfadeTimer);
       window.clearInterval(this.crossfadeTimer);
       this.crossfadeTimer = null;
     }
@@ -532,37 +652,35 @@ class NexusAudioEngine {
     await incomingEl.play();
 
     const durationMs = Math.max(200, Math.min(12000, crossfadeSec * 1000));
-    const startedAt = performance.now();
+    const durSec = durationMs / 1000;
+    const endAt = this.ctx.currentTime + durSec;
 
-    this.crossfadeTimer = window.setInterval(() => {
-      const elapsed = performance.now() - startedAt;
-      const t = Math.min(1, elapsed / durationMs);
+    // Schedule sample-accurate equal-power curve on the native audio thread (zero JS interval jitter!)
+    const steps = 16;
+    const outCurve = new Float32Array(steps);
+    const inCurve = new Float32Array(steps);
+    for (let i = 0; i < steps; i++) {
+      const t = i / (steps - 1);
       const { outGain, inGain } = equalPowerCrossfadeGains(t);
+      outCurve[i] = Math.max(0.0001, outGain);
+      inCurve[i] = Math.max(0.0001, inGain);
+    }
+    outGainNode.gain.setValueCurveAtTime(outCurve, this.ctx.currentTime, durSec);
+    inGainNode.gain.setValueCurveAtTime(inCurve, this.ctx.currentTime, durSec);
 
+    this.crossfadeTimer = window.setTimeout(() => {
+      this.crossfadeTimer = null;
+      this.isCrossfading = false;
+      outgoingEl.pause();
+      outgoingEl.currentTime = 0;
       if (this.ctx) {
-        const cNow = this.ctx.currentTime;
-        outGainNode.gain.setTargetAtTime(Math.max(0.0001, outGain), cNow, 0.015);
-        inGainNode.gain.setTargetAtTime(Math.min(1, inGain), cNow, 0.015);
-      } else {
-        outgoingEl.volume = Math.max(0, Math.min(1, options.volume * outGain));
-        incomingEl.volume = Math.max(0, Math.min(1, options.volume * inGain));
+        const settleAt = Math.max(this.ctx.currentTime, endAt);
+        outGainNode.gain.cancelScheduledValues(settleAt);
+        inGainNode.gain.cancelScheduledValues(settleAt);
+        outGainNode.gain.setValueAtTime(0, settleAt);
+        inGainNode.gain.setValueAtTime(1, settleAt);
       }
-
-      if (t >= 1) {
-        if (this.crossfadeTimer !== null) {
-          window.clearInterval(this.crossfadeTimer);
-          this.crossfadeTimer = null;
-        }
-        this.isCrossfading = false;
-        outgoingEl.pause();
-        outgoingEl.currentTime = 0;
-        if (this.ctx) {
-          const endNow = this.ctx.currentTime;
-          outGainNode.gain.setValueAtTime(0, endNow);
-          inGainNode.gain.setValueAtTime(1, endNow);
-        }
-      }
-    }, 30);
+    }, durationMs + 60);
   }
 
   public triggerFadeIn(durationSec = 0): void {

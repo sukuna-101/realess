@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Music2 } from 'lucide-react';
 import { APP_VERSION } from '../utils/appVersion';
 
 interface SplashScreenProps {
@@ -185,27 +184,19 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
           </svg>
 
           <div
-            className="relative w-[108px] h-[108px] rounded-full flex items-center justify-center shadow-2xl"
+            className="relative w-[108px] h-[108px] rounded-full overflow-hidden flex items-center justify-center shadow-2xl"
             style={{
-              background:
-                'radial-gradient(circle at center, #18121E 0%, #09080D 54%, #1C1422 56%, #08070B 72%, #19121F 74%, #050508 100%)',
+              backgroundColor: '#050508',
               border: `2px solid ${accentBrightHex}D9`,
               boxShadow: `0 0 42px ${accentHex}6E, inset 0 0 24px ${accentHex}33`,
             }}
           >
-            <div
-              className="w-[68px] h-[68px] rounded-full flex items-center justify-center"
-              style={{
-                background: `linear-gradient(145deg, ${accentBrightHex}33 0%, #07060A 100%)`,
-                border: `1px solid ${accentBrightHex}77`,
-              }}
-            >
-              <Music2
-                className="w-8 h-8 drop-shadow-lg"
-                style={{ color: accentBrightHex }}
-                strokeWidth={2.2}
-              />
-            </div>
+            <img
+              src="/pwa-512x512.png"
+              alt="NEXUS MEDIA"
+              referrerPolicy="no-referrer"
+              className="w-full h-full object-cover scale-105"
+            />
           </div>
         </div>
 

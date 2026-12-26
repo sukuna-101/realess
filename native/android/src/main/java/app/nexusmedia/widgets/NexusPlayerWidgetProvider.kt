@@ -13,13 +13,14 @@ import app.nexusmedia.plugins.NexusMediaActionReceiver
 import app.nexusmedia.plugins.NexusPlaybackPlugin
 
 /**
- * Shared renderer for all 6 NEXUS MEDIA Home Screen Widget models:
+ * Shared renderer for all 7 NEXUS MEDIA Home Screen Widget models:
  * 1. Compacto (NexusCompactWidgetProvider)
  * 2. Horizontal (NexusHorizontalWidgetProvider)
  * 3. Expandido (NexusExpandedWidgetProvider)
  * 4. Minimalista (NexusMinimalWidgetProvider)
  * 5. Dark Romance (NexusDarkRomanceWidgetProvider)
  * 6. Personalizável (NexusCustomWidgetProvider)
+ * 7. Circular (NexusCircularWidgetProvider)
  */
 abstract class BaseNexusWidgetProvider(
     private val layoutName: String,
@@ -156,6 +157,7 @@ class NexusExpandedWidgetProvider : BaseNexusWidgetProvider("widget_nexus_expand
 class NexusMinimalWidgetProvider : BaseNexusWidgetProvider("widget_nexus_minimal", "minimal")
 class NexusDarkRomanceWidgetProvider : BaseNexusWidgetProvider("widget_nexus_dark_romance", "dark_romance")
 class NexusCustomWidgetProvider : BaseNexusWidgetProvider("widget_nexus_custom", "custom")
+class NexusCircularWidgetProvider : BaseNexusWidgetProvider("widget_nexus_circular", "circular")
 
 // Backwards-compatible alias kept for older manifests
 class NexusPlayerWidgetProvider : BaseNexusWidgetProvider("widget_nexus_player", "horizontal")

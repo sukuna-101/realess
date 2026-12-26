@@ -146,11 +146,12 @@ const NexusShell: React.FC = () => {
       document.title = baseTitle;
     }
 
-    const iconLink = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+    const iconLink = document.querySelector<HTMLLinkElement>('link[rel="icon"][type="image/svg+xml"]')
+      ?? document.querySelector<HTMLLinkElement>('link[rel="icon"]');
     if (iconLink) {
       if (isPlaying && currentMedia) {
         const playingSvg =
-          '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="%230A090B"/><path d="M16 3L19 12L28 15L19 18L16 27L13 18L4 15L13 12Z" fill="%23FF2E4C"/><circle cx="25" cy="7" r="4" fill="%234ADE80"/></svg>';
+          '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="%23050508"/><circle cx="16" cy="16" r="12.5" stroke="%233B82F6" stroke-width="1.4" fill="none"/><path d="M10 8h3.4l5.2 6.8V8H22v16h-3.4l-5.2-6.8V24H10V8z" fill="%23CBD5E1"/><path d="M13.5 12l8 4-8 4v-8z" fill="%23FF1E42"/><circle cx="26" cy="6" r="4" fill="%234ADE80"/></svg>';
         iconLink.href = `data:image/svg+xml,${playingSvg}`;
       } else {
         iconLink.href = '/icon.svg';

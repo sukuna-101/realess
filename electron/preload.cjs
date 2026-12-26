@@ -10,6 +10,8 @@ contextBridge.exposeInMainWorld('nexusElectron', {
     toggle: () => ipcRenderer.invoke('nexus:mini-toggle'),
     setAlwaysOnTop: (enabled) => ipcRenderer.invoke('nexus:mini-pin', Boolean(enabled)),
     setBorderless: (borderless) => ipcRenderer.invoke('nexus:mini-borderless', Boolean(borderless)),
+    setMode: (mode) => ipcRenderer.invoke('nexus:mini-set-mode', String(mode)),
+    resetPosition: () => ipcRenderer.invoke('nexus:mini-reset-position'),
     setOpacity: (opacity) => ipcRenderer.invoke('nexus:mini-opacity', Number(opacity)),
     focusMain: () => ipcRenderer.invoke('nexus:focus-main'),
     getSettings: () => ipcRenderer.invoke('nexus:get-desktop-settings'),

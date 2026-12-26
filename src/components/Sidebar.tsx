@@ -131,13 +131,13 @@ export const Sidebar: React.FC = () => {
           className="flex items-center gap-2.5 min-w-0 cursor-pointer text-left rounded-lg py-1"
           title="NEXUS MEDIA — Início"
         >
-          <svg viewBox="0 0 32 32" className="w-7 h-7 shrink-0" aria-hidden="true">
-            <path
-              d="M16 2L19.4 12.6L30 16L19.4 19.4L16 30L12.6 19.4L2 16L12.6 12.6L16 2Z"
-              fill="var(--nm-accent)"
-            />
-            <circle cx="16" cy="16" r="2.3" fill="var(--nm-text)" />
-          </svg>
+          <img
+            src="/pwa-192x192.png"
+            alt=""
+            aria-hidden="true"
+            referrerPolicy="no-referrer"
+            className="w-8 h-8 rounded-lg object-cover shrink-0 ring-1 ring-white/15 shadow-sm"
+          />
           {!sidebarCollapsed && (
             <div className="leading-none truncate">
               <span className="font-display text-[17px] font-bold tracking-[0.08em] block" style={{ color: 'var(--nm-text)' }}>

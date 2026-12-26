@@ -6,7 +6,7 @@
  */
 
 export interface NativeMediaActionEvent {
-  action: 'play' | 'pause' | 'toggle' | 'next' | 'prev' | 'seek' | 'like';
+  action: 'play' | 'pause' | 'toggle' | 'next' | 'prev' | 'seek' | 'like' | 'volume' | 'shuffle' | 'repeat';
   value?: number;
 }
 
@@ -20,6 +20,10 @@ export interface AndroidWidgetCustomConfig {
   showFavorite: boolean;
 }
 
+export type FloatPlayerMode = 'compact' | 'expanded' | 'immersive';
+export type FloatAutoOpenMode = 'off' | 'minimized' | 'background' | 'always';
+export type FloatPlayerTheme = 'dark-romance' | 'obsidian' | 'purple-night' | 'graphite';
+
 export interface ElectronDesktopSettings {
   alwaysOnTop: boolean;
   borderless: boolean;
@@ -27,7 +31,16 @@ export interface ElectronDesktopSettings {
   keepAliveOnClose: boolean;
   startMinimized: boolean;
   autoOpenMiniOnPlay: boolean;
+  autoOpenMode?: FloatAutoOpenMode;
+  floatMode?: FloatPlayerMode;
+  floatTheme?: FloatPlayerTheme;
+  floatGlowIntensity?: number; // 0..100
+  floatShowVisualizer?: boolean;
+  floatShowVolume?: boolean;
+  floatShowFavorite?: boolean;
+  floatShowAlbum?: boolean;
   shortcut: string;
+  isWayland?: boolean;
 }
 
 export interface NexusElectronAPI {
@@ -40,6 +53,8 @@ export interface NexusElectronAPI {
     toggle: () => Promise<boolean>;
     setAlwaysOnTop: (enabled: boolean) => Promise<boolean>;
     setBorderless: (borderless: boolean) => Promise<boolean>;
+    setMode?: (mode: FloatPlayerMode) => Promise<FloatPlayerMode>;
+    resetPosition?: () => Promise<boolean>;
     setOpacity: (opacity: number) => Promise<number>;
     focusMain: () => Promise<boolean>;
     getSettings: () => Promise<ElectronDesktopSettings>;
@@ -52,8 +67,12 @@ export interface NexusElectronAPI {
     coverUrl?: string;
     isPlaying: boolean;
     isFavorite?: boolean;
+    volume?: number;
+    shuffle?: boolean;
+    repeat?: string;
     positionSec: number;
     durationSec: number;
+    positionOnly?: boolean;
   }) => void;
   sendMediaAction: (action: NativeMediaActionEvent['action'], value?: number) => void;
   onMediaAction: (callback: (payload: NativeMediaActionEvent) => void) => () => void;
@@ -129,8 +148,12 @@ export async function syncNativePlaybackAndWidgets(payload: {
   coverUrl?: string;
   isPlaying: boolean;
   isFavorite?: boolean;
+  volume?: number;
+  shuffle?: boolean;
+  repeat?: string;
   positionSec: number;
   durationSec: number;
+  positionOnly?: boolean;
 }): Promise<void> {
   const electron = getElectronAPI();
   if (electron) {

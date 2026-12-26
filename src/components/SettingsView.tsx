@@ -36,6 +36,7 @@ import { UpdateCheckCard } from './UpdateCheckCard';
 import { translate } from '../utils/i18n';
 import { computeStorageHealth } from '../utils/onboardingAndUx';
 import { playUiClickSound } from '../utils/uiSounds';
+import { FloatPlayerSettingsCard } from './float-player/FloatPlayerSettingsCard';
 
 type SettingsTab =
   | 'geral'
@@ -576,6 +577,7 @@ export const SettingsView: React.FC = () => {
 
           {tab === 'reproducao' && (
             <>
+              <FloatPlayerSettingsCard onNotify={(msg, tone) => pushToast(msg, tone || 'info')} />
               <h2 className="text-sm font-semibold" style={{ color: 'var(--nm-text)' }}>
                 Reprodução, Gestos & Letras
               </h2>
