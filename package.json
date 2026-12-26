@@ -15,10 +15,14 @@
     "clean": "rm -rf dist server.js release android ios",
     "lint": "tsc --noEmit",
     "test": "tsx --test src/utils/*.test.ts",
-    "package:android": "npm run build:release && npx cap sync android",
-    "package:ios": "npm run build:release && npx cap sync ios",
+    "audit:env": "node scripts/verify-build-env.mjs",
+    "package:android": "npm run build:release && npx cap sync android && node scripts/patch-android-native.mjs",
+    "package:android-aab": "npm run build:release && npx cap sync android && node scripts/patch-android-native.mjs",
+    "package:ios": "npm run build:release && npx cap sync ios && node scripts/patch-ios-native.mjs",
     "package:win": "npm run build:release && npx electron-builder --win --x64 --config electron-builder.json --publish never",
-    "package:linux": "npm run build:release && npx electron-builder --linux --x64 --config electron-builder.json --publish never"
+    "package:win-portable": "npm run build:release && npx electron-builder --win portable --x64 --config electron-builder.json --publish never",
+    "package:linux": "npm run build:release && npx electron-builder --linux --x64 --config electron-builder.json --publish never",
+    "package:linux-deb": "npm run build:release && npx electron-builder --linux deb --x64 --config electron-builder.json --publish never"
   },
   "dependencies": {
     "@breezystack/lamejs": "^1.2.7",

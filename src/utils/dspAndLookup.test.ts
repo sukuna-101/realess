@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   computeAutoPreampDb,
+  DEFAULT_EQ_PRESETS,
   EQ_15_FREQUENCIES,
   EQ_31_FREQUENCIES,
   EQ_FREQUENCIES,
@@ -37,6 +38,15 @@ test('DSP EQ band modes and auto preamp attenuate positive peaks safely', () => 
   assert.equal(interp31.length, 31);
   assert.equal(interp31[0], 6);
   assert.equal(interp31[30], 5);
+
+  // Every built-in preset must avoid positive preamp stacked over boosted EQ bands
+  assert.ok(DEFAULT_EQ_PRESETS.length >= 20);
+  for (const preset of DEFAULT_EQ_PRESETS) {
+    assert.ok(
+      preset.preamp <= 0,
+      `Preset "${preset.name}" should have preamp <= 0 dB, got ${preset.preamp}`
+    );
+  }
 });
 
 test('MusicBrainz similarity rejects unrelated tracks and aborts cleanly on network timeout/error', async () => {

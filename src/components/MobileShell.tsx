@@ -19,12 +19,10 @@ import { useNexus } from '../context/NexusContext';
 import { MediaItem, MusicSubTab, NavSection } from '../types/media';
 import { resolveMobileBackAction } from '../utils/mobileBackStack';
 import { filterVisibleMusic } from '../utils/mobileMusicData';
-import { LibraryViews } from './LibraryViews';
 import { PWAInstallButton } from './PWAInstallButton';
 import { MobileAlbumGrid } from './mobile/MobileAlbumGrid';
 import { MobileArtistList } from './mobile/MobileArtistList';
 import { MobileBottomNav, MobileNavTabId } from './mobile/MobileBottomNav';
-import { MobileEqSheet } from './mobile/MobileEqSheet';
 import { MobileExpandedPlayer } from './mobile/MobileExpandedPlayer';
 import { MobileFoldersView, MobileGenresView } from './mobile/MobileFoldersAndGenres';
 import { MobileHeader } from './mobile/MobileHeader';
@@ -34,10 +32,7 @@ import { MobileMusicSearch } from './mobile/MobileMusicSearch';
 import { MobileMusicTabs } from './mobile/MobileMusicTabs';
 import { MobilePlaylistGrid } from './mobile/MobilePlaylistGrid';
 import { MobileQueue } from './mobile/MobileQueue';
-import { MobileSettingsView } from './mobile/MobileSettingsView';
-import { MobileThemeStudioSheet } from './mobile/MobileThemeStudioSheet';
 import { MobileTrackList } from './mobile/MobileTrackList';
-import { MusicScannerModal } from './MusicScannerModal';
 
 const AnalyticsView = React.lazy(() => import('./AnalyticsView').then((m) => ({ default: m.AnalyticsView })));
 const AudioLabView = React.lazy(() => import('./AudioLabView').then((m) => ({ default: m.AudioLabView })));
@@ -47,7 +42,16 @@ const DownloadCenterView = React.lazy(() =>
   import('./DownloadCenterView').then((m) => ({ default: m.DownloadCenterView }))
 );
 const GalleryView = React.lazy(() => import('./GalleryView').then((m) => ({ default: m.GalleryView })));
+const LibraryViews = React.lazy(() => import('./LibraryViews').then((m) => ({ default: m.LibraryViews })));
 const MediaHubView = React.lazy(() => import('./MediaHubView').then((m) => ({ default: m.MediaHubView })));
+const MobileEqSheet = React.lazy(() => import('./mobile/MobileEqSheet').then((m) => ({ default: m.MobileEqSheet })));
+const MobileSettingsView = React.lazy(() =>
+  import('./mobile/MobileSettingsView').then((m) => ({ default: m.MobileSettingsView }))
+);
+const MobileThemeStudioSheet = React.lazy(() =>
+  import('./mobile/MobileThemeStudioSheet').then((m) => ({ default: m.MobileThemeStudioSheet }))
+);
+const MusicScannerModal = React.lazy(() => import('./MusicScannerModal').then((m) => ({ default: m.MusicScannerModal })));
 const SettingsView = React.lazy(() => import('./SettingsView').then((m) => ({ default: m.SettingsView })));
 const TokenizerView = React.lazy(() => import('./TokenizerView').then((m) => ({ default: m.TokenizerView })));
 const TransferView = React.lazy(() => import('./TransferView').then((m) => ({ default: m.TransferView })));
@@ -311,9 +315,21 @@ export const MobileShell: React.FC<{ onOpenQueue?: () => void }> = () => {
       }
     }
 
+    const onDocumentBackButton = (e: Event) => {
+      if (window.innerWidth >= 768) return;
+      const handled = handleMobileBackRef.current();
+      if (handled) {
+        e.preventDefault();
+      } else if (capApp && typeof capApp.exitApp === 'function') {
+        capApp.exitApp();
+      }
+    };
+    document.addEventListener('backbutton', onDocumentBackButton);
+
     return () => {
       window.removeEventListener('popstate', onPopState);
       window.removeEventListener('resize', ensureMobileNavGuard);
+      document.removeEventListener('backbutton', onDocumentBackButton);
       try {
         void capHandle?.remove?.();
       } catch {
@@ -568,12 +584,14 @@ export const MobileShell: React.FC<{ onOpenQueue?: () => void }> = () => {
 
       {/* Mode 3: Dedicated Mobile Settings View */}
       {mode === 'settings' && (
-        <MobileSettingsView
-          palette={palette}
-          onClose={() => setMode('music')}
-          onOpenTool={(sec) => openToolSection(sec)}
-          onOpenScanner={() => setScannerOpen(true)}
-        />
+        <Suspense fallback={<MobileSuspenseFallback />}>
+          <MobileSettingsView
+            palette={palette}
+            onClose={() => setMode('music')}
+            onOpenTool={(sec) => openToolSection(sec)}
+            onOpenScanner={() => setScannerOpen(true)}
+          />
+        </Suspense>
       )}
 
       {/* Mode 4: Non-Music NEXUS Tool Modules */}
@@ -743,12 +761,16 @@ export const MobileShell: React.FC<{ onOpenQueue?: () => void }> = () => {
       )}
 
       {/* Accessible Mobile Equalizer Bottom Sheet */}
-      <MobileEqSheet
-        open={eqSheetOpen}
-        onClose={() => setEqSheetOpen(false)}
-        onOpenAudioLab={() => openToolSection('audio-lab')}
-        palette={palette}
-      />
+      {eqSheetOpen && (
+        <Suspense fallback={null}>
+          <MobileEqSheet
+            open={eqSheetOpen}
+            onClose={() => setEqSheetOpen(false)}
+            onOpenAudioLab={() => openToolSection('audio-lab')}
+            palette={palette}
+          />
+        </Suspense>
+      )}
 
       {/* Fullscreen Mobile Expanded Player */}
       <MobileExpandedPlayer
@@ -765,18 +787,26 @@ export const MobileShell: React.FC<{ onOpenQueue?: () => void }> = () => {
       />
 
       {/* Fullscreen Theme & Wallpaper Studio Sheet */}
-      <MobileThemeStudioSheet
-        open={themeStudioOpen}
-        palette={palette}
-        onClose={() => setThemeStudioOpen(false)}
-      />
+      {themeStudioOpen && (
+        <Suspense fallback={null}>
+          <MobileThemeStudioSheet
+            open={themeStudioOpen}
+            palette={palette}
+            onClose={() => setThemeStudioOpen(false)}
+          />
+        </Suspense>
+      )}
 
       {/* Animated Circular Radar Music Scanner */}
-      <MusicScannerModal
-        open={scannerOpen}
-        onClose={() => setScannerOpen(false)}
-        accentHex={palette.accent}
-      />
+      {scannerOpen && (
+        <Suspense fallback={null}>
+          <MusicScannerModal
+            open={scannerOpen}
+            onClose={() => setScannerOpen(false)}
+            accentHex={palette.accent}
+          />
+        </Suspense>
+      )}
 
       {/* Left Navigation Drawer (≡) */}
       {drawerOpen && (

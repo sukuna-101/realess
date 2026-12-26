@@ -23,7 +23,7 @@ jobs:
           node-version: '22'
 
       - name: Setup Java 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: 'temurin'
           java-version: '21'
@@ -39,7 +39,7 @@ jobs:
 
       - name: Install Capacitor Android, sync & apply universal Redmi patch
         run: |
-          npm install --save --legacy-peer-deps @capacitor/core@^7 @capacitor/android@^7
+          npm install --save --legacy-peer-deps @capacitor/core@^7 @capacitor/android@^7 @capacitor/app@^7
           npm install --save-dev --legacy-peer-deps @capacitor/cli@^7
           npx cap add android
           npx cap sync android
@@ -99,6 +99,11 @@ jobs:
           cp app/build/outputs/bundle/release/app-release.aab "../NEXUS-MEDIA-v${{ steps.meta.outputs.version }}-android-release.aab"
           rm -f app/release.jks
 
+      - name: Generate SHA-256 checksums
+        run: |
+          sha256sum NEXUS-MEDIA-*.apk NEXUS-MEDIA-*.aab 2>/dev/null > SHA256SUMS-android.txt || sha256sum NEXUS-MEDIA-*.apk > SHA256SUMS-android.txt
+          cat SHA256SUMS-android.txt
+
       - name: Upload NEXUS MEDIA Android artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -107,6 +112,7 @@ jobs:
             NEXUS-MEDIA-v*-android-universal.apk
             NEXUS-MEDIA-v*-android-release.apk
             NEXUS-MEDIA-v*-android-release.aab
+            SHA256SUMS-android.txt
           if-no-files-found: error
 
       - name: Publish direct APK download to GitHub Releases (android-latest)
@@ -121,7 +127,9 @@ jobs:
             APK universal compatível com **todos os modelos Redmi / Xiaomi / POCO e Android 6.0+** (32-bit `armeabi-v7a` e 64-bit `arm64-v8a`, além de `x86`/`x86_64`).
 
             Baixe o arquivo `NEXUS-MEDIA-android-universal.apk` abaixo e instale no celular.
+            Verifique a integridade com `SHA256SUMS-android.txt`.
           files: |
             NEXUS-MEDIA-android-universal.apk
             NEXUS-MEDIA-v*-android-release.apk
             NEXUS-MEDIA-v*-android-release.aab
+            SHA256SUMS-android.txt

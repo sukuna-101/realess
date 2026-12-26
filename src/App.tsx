@@ -1,43 +1,61 @@
 import React, { Suspense, useEffect, useState } from 'react';
 import { Pause, Play, WifiOff, X } from 'lucide-react';
-import { AddContentModal } from './components/AddContentModal';
-import { BottomPlayerBar } from './components/BottomPlayerBar';
-import { CommandPaletteModal } from './components/CommandPaletteModal';
-import { EqualizerPanel } from './components/EqualizerPanel';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { HomeView } from './components/HomeView';
-import { KeyboardShortcutsModal } from './components/KeyboardShortcutsModal';
-import { LibraryViews } from './components/LibraryViews';
 import { MobileShell } from './components/MobileShell';
-import { NowPlayingPanel } from './components/NowPlayingPanel';
-import { QueueDrawer } from './components/QueueDrawer';
 import { Sidebar } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
 import { NexusProvider, useNexus } from './context/NexusContext';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { translate } from './utils/i18n';
-import { FloatingMediaWidgets } from './components/FloatingMediaWidgets';
-import { QuickRingtoneModal } from './components/QuickRingtoneModal';
 import { SplashScreen } from './components/SplashScreen';
-import { DesktopMiniPlayer } from './components/DesktopMiniPlayer';
-import { NexusStudioModal } from './components/NexusStudioModal';
-import { MusicScannerModal } from './components/MusicScannerModal';
-import { PlayerSkinPickerModal } from './components/PlayerSkinPickerModal';
 import { getElectronAPI } from './services/nativeBridge';
 import { applyStudioVarsToDocument, loadSavedStudioConfig } from './utils/nexusStudio';
 
+const AddContentModal = React.lazy(() => import('./components/AddContentModal').then((m) => ({ default: m.AddContentModal })));
 const AnalyticsView = React.lazy(() => import('./components/AnalyticsView').then((m) => ({ default: m.AnalyticsView })));
 const AudioLabView = React.lazy(() => import('./components/AudioLabView').then((m) => ({ default: m.AudioLabView })));
+const BottomPlayerBar = React.lazy(() =>
+  import('./components/BottomPlayerBar').then((m) => ({ default: m.BottomPlayerBar }))
+);
+const CommandPaletteModal = React.lazy(() =>
+  import('./components/CommandPaletteModal').then((m) => ({ default: m.CommandPaletteModal }))
+);
 const ConverterView = React.lazy(() => import('./components/ConverterView').then((m) => ({ default: m.ConverterView })));
+const DesktopMiniPlayer = React.lazy(() =>
+  import('./components/DesktopMiniPlayer').then((m) => ({ default: m.DesktopMiniPlayer }))
+);
 const DocumentsView = React.lazy(() => import('./components/DocumentsView').then((m) => ({ default: m.DocumentsView })));
 const DownloadCenterView = React.lazy(() =>
   import('./components/DownloadCenterView').then((m) => ({ default: m.DownloadCenterView }))
 );
+const EqualizerPanel = React.lazy(() => import('./components/EqualizerPanel').then((m) => ({ default: m.EqualizerPanel })));
 const ExpandedPlayerModal = React.lazy(() =>
   import('./components/ExpandedPlayerModal').then((m) => ({ default: m.ExpandedPlayerModal }))
 );
+const FloatingMediaWidgets = React.lazy(() =>
+  import('./components/FloatingMediaWidgets').then((m) => ({ default: m.FloatingMediaWidgets }))
+);
 const GalleryView = React.lazy(() => import('./components/GalleryView').then((m) => ({ default: m.GalleryView })));
+const HomeView = React.lazy(() => import('./components/HomeView').then((m) => ({ default: m.HomeView })));
+const KeyboardShortcutsModal = React.lazy(() =>
+  import('./components/KeyboardShortcutsModal').then((m) => ({ default: m.KeyboardShortcutsModal }))
+);
+const LibraryViews = React.lazy(() => import('./components/LibraryViews').then((m) => ({ default: m.LibraryViews })));
 const MediaHubView = React.lazy(() => import('./components/MediaHubView').then((m) => ({ default: m.MediaHubView })));
+const MusicScannerModal = React.lazy(() =>
+  import('./components/MusicScannerModal').then((m) => ({ default: m.MusicScannerModal }))
+);
+const NexusStudioModal = React.lazy(() =>
+  import('./components/NexusStudioModal').then((m) => ({ default: m.NexusStudioModal }))
+);
+const NowPlayingPanel = React.lazy(() => import('./components/NowPlayingPanel').then((m) => ({ default: m.NowPlayingPanel })));
+const PlayerSkinPickerModal = React.lazy(() =>
+  import('./components/PlayerSkinPickerModal').then((m) => ({ default: m.PlayerSkinPickerModal }))
+);
+const QueueDrawer = React.lazy(() => import('./components/QueueDrawer').then((m) => ({ default: m.QueueDrawer })));
+const QuickRingtoneModal = React.lazy(() =>
+  import('./components/QuickRingtoneModal').then((m) => ({ default: m.QuickRingtoneModal }))
+);
 const SettingsView = React.lazy(() => import('./components/SettingsView').then((m) => ({ default: m.SettingsView })));
 const TokenizerView = React.lazy(() => import('./components/TokenizerView').then((m) => ({ default: m.TokenizerView })));
 const TransferView = React.lazy(() => import('./components/TransferView').then((m) => ({ default: m.TransferView })));
@@ -251,14 +269,18 @@ const NexusShell: React.FC = () => {
                     compactIdleRightPanel ? 'w-[296px] xl:w-[324px] xl:grid-cols-1' : 'w-[296px] xl:w-[536px] xl:grid-cols-2'
                   }`}
                 >
-                  <NowPlayingPanel
-                    onOpenAudioLab={() => setActiveSection('audio-lab')}
-                    onOpenQueue={() => setQueueOpen(true)}
-                    onOpenSkinPicker={() => setDesktopSkinPickerOpen(true)}
-                  />
+                  <Suspense fallback={<DesktopModuleFallback />}>
+                    <NowPlayingPanel
+                      onOpenAudioLab={() => setActiveSection('audio-lab')}
+                      onOpenQueue={() => setQueueOpen(true)}
+                      onOpenSkinPicker={() => setDesktopSkinPickerOpen(true)}
+                    />
+                  </Suspense>
                   {!compactIdleRightPanel && (
                     <div className="flex flex-col gap-3">
-                      <EqualizerPanel compact onExpand={() => setActiveSection('audio-lab')} />
+                      <Suspense fallback={null}>
+                        <EqualizerPanel compact onExpand={() => setActiveSection('audio-lab')} />
+                      </Suspense>
                       <button
                         type="button"
                         onClick={() => setActiveSection('download-center')}
@@ -292,11 +314,13 @@ const NexusShell: React.FC = () => {
           </div>
         </div>
 
-        <BottomPlayerBar
-          onToggleQueue={() => setQueueOpen((p) => !p)}
-          onOpenSkinPicker={() => setDesktopSkinPickerOpen(true)}
-          onOpenMiniPlayer={openDesktopMiniPlayer}
-        />
+        <Suspense fallback={null}>
+          <BottomPlayerBar
+            onToggleQueue={() => setQueueOpen((p) => !p)}
+            onOpenSkinPicker={() => setDesktopSkinPickerOpen(true)}
+            onOpenMiniPlayer={openDesktopMiniPlayer}
+          />
+        </Suspense>
       </div>
 
       {/* Dedicated Mobile Experience */}
@@ -310,38 +334,44 @@ const NexusShell: React.FC = () => {
       </div>
 
       {/* Shared Drawers & Lazy Modals */}
-      <AddContentModal />
-      <CommandPaletteModal />
-      <KeyboardShortcutsModal />
-      <QueueDrawer open={queueOpen} onClose={() => setQueueOpen(false)} />
       <Suspense fallback={null}>
+        <AddContentModal />
+        <CommandPaletteModal />
+        <KeyboardShortcutsModal />
+        {queueOpen && <QueueDrawer open={queueOpen} onClose={() => setQueueOpen(false)} />}
         <ExpandedPlayerModal onOpenQueue={() => setQueueOpen(true)} />
         <VideoAndPreviewModal />
+        <FloatingMediaWidgets />
+        <QuickRingtoneModal />
+        {desktopThemeStudioOpen && (
+          <NexusStudioModal
+            open={desktopThemeStudioOpen}
+            onClose={() => setDesktopThemeStudioOpen(false)}
+            onOpenMiniPlayerPopup={openDesktopMiniPlayer}
+          />
+        )}
+        {desktopScannerOpen && (
+          <MusicScannerModal
+            open={desktopScannerOpen}
+            accentHex={resolvedTheme.cssVars['--nm-accent-bright']}
+            onClose={() => setDesktopScannerOpen(false)}
+          />
+        )}
+        {desktopSkinPickerOpen && (
+          <PlayerSkinPickerModal
+            open={desktopSkinPickerOpen}
+            currentSkin={settings.playerSkin ?? 'vinyl'}
+            seekbarStyle={settings.playerSeekbarStyle ?? 'classic'}
+            coverUrl={currentMedia?.coverUrl}
+            trackTitle={currentMedia?.title}
+            trackArtist={currentMedia?.artist}
+            accentHex={resolvedTheme.cssVars['--nm-accent'] || '#FF6A00'}
+            onSelectSkin={(playerSkin) => updateSettings({ playerSkin })}
+            onChangeSeekbarStyle={(playerSeekbarStyle) => updateSettings({ playerSeekbarStyle })}
+            onClose={() => setDesktopSkinPickerOpen(false)}
+          />
+        )}
       </Suspense>
-      <FloatingMediaWidgets />
-      <QuickRingtoneModal />
-      <NexusStudioModal
-        open={desktopThemeStudioOpen}
-        onClose={() => setDesktopThemeStudioOpen(false)}
-        onOpenMiniPlayerPopup={openDesktopMiniPlayer}
-      />
-      <MusicScannerModal
-        open={desktopScannerOpen}
-        accentHex={resolvedTheme.cssVars['--nm-accent-bright']}
-        onClose={() => setDesktopScannerOpen(false)}
-      />
-      <PlayerSkinPickerModal
-        open={desktopSkinPickerOpen}
-        currentSkin={settings.playerSkin ?? 'vinyl'}
-        seekbarStyle={settings.playerSeekbarStyle ?? 'classic'}
-        coverUrl={currentMedia?.coverUrl}
-        trackTitle={currentMedia?.title}
-        trackArtist={currentMedia?.artist}
-        accentHex={resolvedTheme.cssVars['--nm-accent'] || '#FF6A00'}
-        onSelectSkin={(playerSkin) => updateSettings({ playerSkin })}
-        onChangeSeekbarStyle={(playerSeekbarStyle) => updateSettings({ playerSeekbarStyle })}
-        onClose={() => setDesktopSkinPickerOpen(false)}
-      />
 
       {/* Live Batch Import Progress Banner (Desktop & Mobile) */}
       {importBatchProgress.active && (
@@ -535,7 +565,11 @@ export default function App() {
     new URLSearchParams(window.location.search).get('mode') === 'mini-player';
 
   if (isMiniPlayerMode) {
-    return <DesktopMiniPlayer />;
+    return (
+      <Suspense fallback={null}>
+        <DesktopMiniPlayer />
+      </Suspense>
+    );
   }
 
   return (

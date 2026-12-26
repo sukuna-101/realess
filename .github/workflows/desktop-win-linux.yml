@@ -34,11 +34,18 @@ jobs:
           echo "Using Electron $ELECTRON_VER"
           npx electron-builder --win --x64 --config electron-builder.json -c.electronVersion="$ELECTRON_VER" --publish never
 
+      - name: Generate Windows SHA-256 checksums
+        shell: bash
+        run: |
+          cd release && sha256sum *.exe > SHA256SUMS-windows.txt && cat SHA256SUMS-windows.txt
+
       - name: Upload Windows EXE artifacts
         uses: actions/upload-artifact@v4
         with:
           name: nexus-media-windows-exe
-          path: release/*.exe
+          path: |
+            release/*.exe
+            release/SHA256SUMS-windows.txt
           if-no-files-found: error
 
   build-linux:
@@ -66,6 +73,10 @@ jobs:
           echo "Using Electron $ELECTRON_VER"
           npx electron-builder --linux --x64 --config electron-builder.json -c.electronVersion="$ELECTRON_VER" --publish never
 
+      - name: Generate Linux SHA-256 checksums
+        run: |
+          cd release && sha256sum *.AppImage *.deb > SHA256SUMS-linux.txt && cat SHA256SUMS-linux.txt
+
       - name: Upload Linux artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -73,4 +84,5 @@ jobs:
           path: |
             release/*.AppImage
             release/*.deb
+            release/SHA256SUMS-linux.txt
           if-no-files-found: error

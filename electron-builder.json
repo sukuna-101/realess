@@ -44,6 +44,13 @@
     "category": "AudioVideo",
     "maintainer": "NEXUS MEDIA <local@nexusmedia.app>",
     "synopsis": "Reprodutor multimídia local-first com temas e equalizador",
+    "desktop": {
+      "entry": {
+        "StartupWMClass": "NEXUS MEDIA",
+        "Keywords": "music;audio;video;player;equalizer;lyrics;media;",
+        "MimeType": "audio/mpeg;audio/flac;audio/wav;audio/ogg;audio/mp4;audio/aac;video/mp4;video/webm;video/x-matroska;"
+      }
+    },
     "target": [
       {
         "target": "AppImage",

@@ -39,6 +39,7 @@ type PitchAudioElement = HTMLAudioElement & {
 class NexusAudioEngine {
   private decks: Record<DeckId, HTMLAudioElement | null> = { A: null, B: null };
   private deckUrls: Record<DeckId, string | null> = { A: null, B: null };
+  private deckPendingSeekHandlers: Record<DeckId, (() => void) | null> = { A: null, B: null };
   private deckGainNodes: Record<DeckId, GainNode | null> = { A: null, B: null };
   private deckSources: Record<DeckId, MediaElementAudioSourceNode | null> = { A: null, B: null };
   private videoSources = new WeakMap<HTMLVideoElement, MediaElementAudioSourceNode>();
@@ -611,6 +612,10 @@ class NexusAudioEngine {
     this.cancelCrossfade();
     const id = this.activeDeck;
     const audio = this.createDeckElement(id);
+    if (this.deckPendingSeekHandlers[id]) {
+      audio.removeEventListener('loadedmetadata', this.deckPendingSeekHandlers[id]!);
+      this.deckPendingSeekHandlers[id] = null;
+    }
     if (this.deckUrls[id]) {
       URL.revokeObjectURL(this.deckUrls[id]!);
       this.deckUrls[id] = null;
@@ -629,7 +634,11 @@ class NexusAudioEngine {
           audio.currentTime = startPositionSec;
         }
         audio.removeEventListener('loadedmetadata', seekOnMeta);
+        if (this.deckPendingSeekHandlers[id] === seekOnMeta) {
+          this.deckPendingSeekHandlers[id] = null;
+        }
       };
+      this.deckPendingSeekHandlers[id] = seekOnMeta;
       audio.addEventListener('loadedmetadata', seekOnMeta);
     }
   }

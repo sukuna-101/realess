@@ -1,9 +1,12 @@
-const { app, BrowserWindow, shell, Menu, Tray, ipcMain, globalShortcut, nativeImage } = require('electron');
+const { app, BrowserWindow, shell, Menu, Tray, ipcMain, globalShortcut, nativeImage, screen } = require('electron');
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 
 app.setName('NEXUS MEDIA');
+if (process.platform === 'win32') {
+  app.setAppUserModelId('app.nexusmedia.desktop');
+}
 
 // Fixed loopback port so IndexedDB, OPFS, and localStorage persist across restarts.
 const PREFERRED_PORT = 41783;
@@ -63,8 +66,53 @@ let desktopSettings = {
   shortcut: 'CommandOrControl+Shift+M',
 };
 
+let windowState = {
+  mainBounds: null,
+  mainMaximized: false,
+  miniBounds: null,
+};
+
+function sanitizeDesktopSettings(partial, base = desktopSettings) {
+  if (!partial || typeof partial !== 'object') return base;
+  const next = { ...base };
+  if (typeof partial.alwaysOnTop === 'boolean') next.alwaysOnTop = partial.alwaysOnTop;
+  if (typeof partial.borderless === 'boolean') next.borderless = partial.borderless;
+  if (typeof partial.keepAliveOnClose === 'boolean') next.keepAliveOnClose = partial.keepAliveOnClose;
+  if (typeof partial.startMinimized === 'boolean') next.startMinimized = partial.startMinimized;
+  if (typeof partial.autoOpenMiniOnPlay === 'boolean') next.autoOpenMiniOnPlay = partial.autoOpenMiniOnPlay;
+  if (typeof partial.opacity === 'number' && Number.isFinite(partial.opacity)) {
+    next.opacity = Math.max(0.45, Math.min(1, partial.opacity));
+  }
+  if (typeof partial.shortcut === 'string' && partial.shortcut.trim().length <= 48) {
+    next.shortcut = partial.shortcut.trim() || 'CommandOrControl+Shift+M';
+  }
+  return next;
+}
+
+function isBoundsVisible(bounds) {
+  if (!bounds || typeof bounds.x !== 'number' || typeof bounds.y !== 'number') return false;
+  if (typeof bounds.width !== 'number' || typeof bounds.height !== 'number') return false;
+  try {
+    return screen.getAllDisplays().some((d) => {
+      const a = d.workArea;
+      return (
+        bounds.x < a.x + a.width - 60 &&
+        bounds.x + bounds.width > a.x + 60 &&
+        bounds.y < a.y + a.height - 40 &&
+        bounds.y + bounds.height > a.y + 40
+      );
+    });
+  } catch {
+    return false;
+  }
+}
+
 function getConfigPath() {
   return path.join(app.getPath('userData'), 'nexus-desktop-config.json');
+}
+
+function getWindowStatePath() {
+  return path.join(app.getPath('userData'), 'nexus-window-state.json');
 }
 
 function loadDesktopConfig() {
@@ -72,7 +120,22 @@ function loadDesktopConfig() {
     const p = getConfigPath();
     if (fs.existsSync(p)) {
       const parsed = JSON.parse(fs.readFileSync(p, 'utf8'));
-      desktopSettings = { ...desktopSettings, ...parsed };
+      desktopSettings = sanitizeDesktopSettings(parsed, desktopSettings);
+    }
+  } catch {
+    // Use defaults
+  }
+  try {
+    const sp = getWindowStatePath();
+    if (fs.existsSync(sp)) {
+      const parsed = JSON.parse(fs.readFileSync(sp, 'utf8'));
+      if (parsed && typeof parsed === 'object') {
+        windowState = {
+          mainBounds: parsed.mainBounds || null,
+          mainMaximized: Boolean(parsed.mainMaximized),
+          miniBounds: parsed.miniBounds || null,
+        };
+      }
     }
   } catch {
     // Use defaults
@@ -82,6 +145,14 @@ function loadDesktopConfig() {
 function saveDesktopConfig() {
   try {
     fs.writeFileSync(getConfigPath(), JSON.stringify(desktopSettings, null, 2), 'utf8');
+  } catch {
+    // Ignore restricted disk
+  }
+}
+
+function saveWindowState() {
+  try {
+    fs.writeFileSync(getWindowStatePath(), JSON.stringify(windowState, null, 2), 'utf8');
   } catch {
     // Ignore restricted disk
   }
@@ -102,10 +173,16 @@ function resolveIconPath() {
 }
 
 function resolveSafeDistFile(urlPath) {
-  const clean = decodeURIComponent((urlPath || '/').split('?')[0]);
+  let clean;
+  try {
+    clean = decodeURIComponent((urlPath || '/').split('?')[0]);
+  } catch {
+    return null;
+  }
   const rel = clean === '/' ? 'index.html' : clean.replace(/^\/+/, '');
   const full = path.resolve(DIST_DIR, rel);
-  if (!full.startsWith(DIST_DIR)) {
+  const safePrefix = DIST_DIR.endsWith(path.sep) ? DIST_DIR : `${DIST_DIR}${path.sep}`;
+  if (full !== DIST_DIR && !full.startsWith(safePrefix)) {
     return path.join(DIST_DIR, 'index.html');
   }
   if (fs.existsSync(full) && fs.statSync(full).isFile()) {
@@ -131,6 +208,8 @@ function startStaticServer() {
         res.writeHead(200, {
           'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
           'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=3600',
+          'X-Content-Type-Options': 'nosniff',
+          'Referrer-Policy': 'no-referrer',
         });
         fs.createReadStream(filePath).pipe(res);
       } catch {
@@ -175,9 +254,12 @@ function createMiniPlayerWindow() {
   }
 
   const iconPath = resolveIconPath();
+  const savedMini = isBoundsVisible(windowState.miniBounds) ? windowState.miniBounds : null;
   const win = new BrowserWindow({
-    width: desktopSettings.borderless ? 320 : 380,
-    height: desktopSettings.borderless ? 116 : 168,
+    x: savedMini ? savedMini.x : undefined,
+    y: savedMini ? savedMini.y : undefined,
+    width: savedMini ? savedMini.width : desktopSettings.borderless ? 320 : 380,
+    height: savedMini ? savedMini.height : desktopSettings.borderless ? 116 : 168,
     minWidth: 280,
     minHeight: 100,
     maxWidth: 640,
@@ -207,6 +289,29 @@ function createMiniPlayerWindow() {
     win.show();
     win.webContents.send('nexus:playback-state', latestPlaybackState);
     win.webContents.send('nexus:desktop-settings', desktopSettings);
+  });
+
+  const persistMiniBounds = () => {
+    if (!win.isDestroyed()) {
+      windowState.miniBounds = win.getBounds();
+      saveWindowState();
+    }
+  };
+  win.on('moved', persistMiniBounds);
+  win.on('resized', persistMiniBounds);
+
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//i.test(url) && !url.startsWith(appBaseUrl)) {
+      void shell.openExternal(url);
+    }
+    return { action: 'deny' };
+  });
+
+  win.webContents.on('will-navigate', (event, url) => {
+    if (/^https?:\/\//i.test(url) && !url.startsWith(appBaseUrl)) {
+      event.preventDefault();
+      void shell.openExternal(url);
+    }
   });
 
   win.on('closed', () => {
@@ -340,10 +445,10 @@ function registerIpcHandlers() {
   });
   ipcMain.handle('nexus:update-desktop-settings', (_evt, partial) => {
     if (!partial || typeof partial !== 'object') return desktopSettings;
-    desktopSettings = { ...desktopSettings, ...partial };
+    desktopSettings = sanitizeDesktopSettings(partial, desktopSettings);
     if (miniWindow && !miniWindow.isDestroyed()) {
       miniWindow.setAlwaysOnTop(Boolean(desktopSettings.alwaysOnTop));
-      miniWindow.setOpacity(Math.max(0.45, Math.min(1, Number(desktopSettings.opacity) || 0.96)));
+      miniWindow.setOpacity(desktopSettings.opacity);
     }
     saveDesktopConfig();
     registerShortcuts();
@@ -374,9 +479,12 @@ function createMainWindow() {
   Menu.setApplicationMenu(null);
   const iconPath = resolveIconPath();
 
+  const savedMain = isBoundsVisible(windowState.mainBounds) ? windowState.mainBounds : null;
   const win = new BrowserWindow({
-    width: 1280,
-    height: 820,
+    x: savedMain ? savedMain.x : undefined,
+    y: savedMain ? savedMain.y : undefined,
+    width: savedMain ? Math.max(900, savedMain.width) : 1280,
+    height: savedMain ? Math.max(600, savedMain.height) : 820,
     minWidth: 900,
     minHeight: 600,
     title: 'NEXUS MEDIA',
@@ -392,7 +500,23 @@ function createMainWindow() {
     },
   });
 
+  const persistMainBounds = () => {
+    if (win.isDestroyed()) return;
+    windowState.mainMaximized = win.isMaximized();
+    if (!win.isMaximized() && !win.isMinimized()) {
+      windowState.mainBounds = win.getBounds();
+    }
+    saveWindowState();
+  };
+  win.on('resize', persistMainBounds);
+  win.on('move', persistMainBounds);
+  win.on('maximize', persistMainBounds);
+  win.on('unmaximize', persistMainBounds);
+
   win.once('ready-to-show', () => {
+    if (windowState.mainMaximized) {
+      win.maximize();
+    }
     if (!desktopSettings.startMinimized) {
       win.show();
     } else if (!miniWindow) {
@@ -400,7 +524,28 @@ function createMainWindow() {
     }
   });
 
+  win.webContents.on('render-process-gone', (_event, details) => {
+    if (details.reason !== 'clean-exit' && !isQuitting && !win.isDestroyed()) {
+      setTimeout(() => {
+        if (!win.isDestroyed() && appBaseUrl) {
+          void win.loadURL(appBaseUrl);
+        }
+      }, 600);
+    }
+  });
+
+  win.webContents.on('did-fail-load', (_event, errorCode, _desc, _url, isMainFrame) => {
+    if (isMainFrame && errorCode !== -3 && !isQuitting && !win.isDestroyed()) {
+      setTimeout(() => {
+        if (!win.isDestroyed() && appBaseUrl) {
+          void win.loadURL(appBaseUrl);
+        }
+      }, 800);
+    }
+  });
+
   win.on('close', (event) => {
+    persistMainBounds();
     if (!isQuitting && desktopSettings.keepAliveOnClose && tray) {
       event.preventDefault();
       win.hide();

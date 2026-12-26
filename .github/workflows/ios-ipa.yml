@@ -33,7 +33,7 @@ jobs:
 
       - name: Generate Capacitor iOS project, sync & apply native patch
         run: |
-          npm install --save --legacy-peer-deps @capacitor/core@^7 @capacitor/ios@^7
+          npm install --save --legacy-peer-deps @capacitor/core@^7 @capacitor/ios@^7 @capacitor/app@^7
           npm install --save-dev --legacy-peer-deps @capacitor/cli@^7
           npx cap add ios
           npx cap sync ios
@@ -64,15 +64,20 @@ jobs:
               build
           fi
 
-      - name: Package unsigned .ipa
+      - name: Package unsigned .ipa and SHA-256 checksum
         run: |
           mkdir -p Payload
           cp -r ios/App/build/Build/Products/Release-iphoneos/App.app Payload/App.app
-          zip -qr "NEXUS-MEDIA-v${{ steps.meta.outputs.version }}-ios-unsigned.ipa" Payload
+          IPA_NAME="NEXUS-MEDIA-v${{ steps.meta.outputs.version }}-ios-unsigned.ipa"
+          zip -qr "$IPA_NAME" Payload
+          shasum -a 256 "$IPA_NAME" > SHA256SUMS-ios.txt
+          cat SHA256SUMS-ios.txt
 
       - name: Upload NEXUS MEDIA iOS IPA artifact
         uses: actions/upload-artifact@v4
         with:
           name: nexus-media-ios-ipa
-          path: NEXUS-MEDIA-v*-ios-unsigned.ipa
+          path: |
+            NEXUS-MEDIA-v*-ios-unsigned.ipa
+            SHA256SUMS-ios.txt
           if-no-files-found: error

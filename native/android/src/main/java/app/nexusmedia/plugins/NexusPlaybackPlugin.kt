@@ -14,7 +14,9 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
 import android.support.v4.media.MediaMetadataCompat
@@ -34,6 +36,7 @@ import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.CapacitorPlugin
+import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
@@ -273,14 +276,16 @@ class NexusPlaybackForegroundService : Service() {
 
     private var mediaSession: MediaSessionCompat? = null
     private val artExecutor = Executors.newSingleThreadExecutor()
-    private var lastTitle = "NEXUS MEDIA"
-    private var lastArtist = ""
-    private var lastAlbum = ""
-    private var lastIsPlaying = false
-    private var lastIsFavorite = false
-    private var lastPositionSec = 0.0
-    private var lastDurationSec = 0.0
-    private var lastArtwork: Bitmap? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+    @Volatile private var lastTitle = "NEXUS MEDIA"
+    @Volatile private var lastArtist = ""
+    @Volatile private var lastAlbum = ""
+    @Volatile private var lastIsPlaying = false
+    @Volatile private var lastIsFavorite = false
+    @Volatile private var lastPositionSec = 0.0
+    @Volatile private var lastDurationSec = 0.0
+    @Volatile private var lastArtwork: Bitmap? = null
+    @Volatile private var isDestroyedService = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -291,6 +296,8 @@ class NexusPlaybackForegroundService : Service() {
     }
 
     override fun onDestroy() {
+        isDestroyedService = true
+        mainHandler.removeCallbacksAndMessages(null)
         artExecutor.shutdownNow()
         try {
             mediaSession?.isActive = false
@@ -375,54 +382,92 @@ class NexusPlaybackForegroundService : Service() {
     private fun loadArtworkAsync(rawUrl: String) {
         artExecutor.execute {
             val bitmap = decodeArtworkSafely(rawUrl)
-            if (bitmap != null) {
+            if (bitmap != null && !isDestroyedService) {
                 NexusPlaybackPlugin.cachedCoverUrl = rawUrl
                 NexusPlaybackPlugin.cachedCoverBitmap = bitmap
                 lastArtwork = bitmap
-                updateMediaSessionMetadata()
-                publishNotification()
-                NexusPlaybackPlugin.refreshAllWidgets(this)
+                mainHandler.post {
+                    if (!isDestroyedService) {
+                        updateMediaSessionMetadata()
+                        publishNotification()
+                        NexusPlaybackPlugin.refreshAllWidgets(this)
+                    }
+                }
             }
         }
     }
 
+    private fun readStreamCapped(stream: InputStream, maxBytes: Int): ByteArray? {
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(8192)
+        var total = 0
+        while (true) {
+            val read = stream.read(buf)
+            if (read <= 0) break
+            total += read
+            if (total > maxBytes) return null
+            out.write(buf, 0, read)
+        }
+        return out.toByteArray()
+    }
+
+    private fun decodeSampledBitmap(bytes: ByteArray, maxSide: Int): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        var sample = 1
+        while (bounds.outWidth / sample > maxSide * 2 || bounds.outHeight / sample > maxSide * 2) {
+            sample *= 2
+        }
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = Bitmap.Config.RGB_565
+        }
+        val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return null
+        if (decoded.width <= maxSide && decoded.height <= maxSide) {
+            return decoded
+        }
+        val ratio = minOf(maxSide.toFloat() / decoded.width, maxSide.toFloat() / decoded.height)
+        val w = (decoded.width * ratio).toInt().coerceAtLeast(1)
+        val h = (decoded.height * ratio).toInt().coerceAtLeast(1)
+        return Bitmap.createScaledBitmap(decoded, w, h, true)
+    }
+
     private fun decodeArtworkSafely(rawUrl: String): Bitmap? {
+        val maxBytes = 4 * 1024 * 1024 // 4 MB cap protects low-RAM Redmi devices
+        val maxSide = 512
+        var httpConn: HttpURLConnection? = null
         return try {
-            val bytesStream: InputStream? = when {
+            val bytes: ByteArray? = when {
                 rawUrl.startsWith("data:image/") -> {
                     val comma = rawUrl.indexOf(',')
                     if (comma < 0) return null
-                    val decoded = Base64.decode(rawUrl.substring(comma + 1), Base64.DEFAULT)
-                    decoded.inputStream()
+                    val b64 = rawUrl.substring(comma + 1)
+                    if (b64.length > maxBytes * 2) return null
+                    Base64.decode(b64, Base64.DEFAULT)
                 }
                 rawUrl.startsWith("content://") || rawUrl.startsWith("file://") -> {
-                    contentResolver.openInputStream(Uri.parse(rawUrl))
+                    contentResolver.openInputStream(Uri.parse(rawUrl))?.use { readStreamCapped(it, maxBytes) }
                 }
                 rawUrl.startsWith("http://") || rawUrl.startsWith("https://") -> {
                     val conn = URL(rawUrl).openConnection() as HttpURLConnection
+                    httpConn = conn
                     conn.connectTimeout = 4000
                     conn.readTimeout = 4000
-                    conn.inputStream
+                    conn.instanceFollowRedirects = true
+                    conn.inputStream.use { readStreamCapped(it, maxBytes) }
                 }
                 else -> null
             }
-            bytesStream?.use { stream ->
-                val raw = BitmapFactory.decodeStream(stream) ?: return null
-                // Downscale to <= 512px to stay lightweight for RemoteViews & notifications
-                val maxSide = 512
-                if (raw.width <= maxSide && raw.height <= maxSide) {
-                    raw
-                } else {
-                    val ratio = minOf(maxSide.toFloat() / raw.width, maxSide.toFloat() / raw.height)
-                    val w = (raw.width * ratio).toInt().coerceAtLeast(1)
-                    val h = (raw.height * ratio).toInt().coerceAtLeast(1)
-                    val scaled = Bitmap.createScaledBitmap(raw, w, h, true)
-                    if (scaled !== raw) raw.recycle()
-                    scaled
-                }
-            }
-        } catch (_: Exception) {
+            if (bytes == null || bytes.isEmpty()) null else decodeSampledBitmap(bytes, maxSide)
+        } catch (_: Throwable) {
             null
+        } finally {
+            try {
+                httpConn?.disconnect()
+            } catch (_: Exception) {
+                // ignore
+            }
         }
     }
 
