@@ -16,6 +16,7 @@ import {
   Palette,
   PanelRightClose,
   PanelRightOpen,
+  PictureInPicture2,
   Plus,
   Radio,
   Search,
@@ -56,6 +57,7 @@ interface TopBarProps {
   onToggleRightPanels: () => void;
   onOpenThemeStudio?: () => void;
   onOpenScanner?: () => void;
+  onOpenMiniPlayer?: () => void;
 }
 
 type SearchScope =
@@ -88,6 +90,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onToggleRightPanels,
   onOpenThemeStudio,
   onOpenScanner,
+  onOpenMiniPlayer,
 }) => {
   const {
     resolvedTheme,
@@ -621,12 +624,29 @@ export const TopBar: React.FC<TopBarProps> = ({
           </button>
         )}
 
+        {onOpenMiniPlayer && (
+          <button
+            type="button"
+            onClick={onOpenMiniPlayer}
+            aria-label="Abrir Mini Player flutuante"
+            title="Mini Player Flutuante (Ctrl+Shift+M no app Desktop)"
+            className="hidden lg:flex p-2 rounded-lg border transition-colors hover:opacity-85 cursor-pointer shrink-0"
+            style={{
+              backgroundColor: 'var(--nm-surface)',
+              borderColor: 'var(--nm-border-subtle)',
+              color: 'var(--nm-text)',
+            }}
+          >
+            <PictureInPicture2 className="w-4 h-4" />
+          </button>
+        )}
+
         {onOpenThemeStudio && (
           <button
             type="button"
             onClick={onOpenThemeStudio}
-            aria-label="Temas e papel de parede"
-            title="Temas e papel de parede"
+            aria-label="NEXUS STUDIO — Personalização Desktop"
+            title="NEXUS STUDIO — Personalização Desktop"
             className="p-2 rounded-lg border transition-colors hover:opacity-85 cursor-pointer shrink-0"
             style={{
               backgroundColor: 'var(--nm-surface)',

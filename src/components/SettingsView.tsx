@@ -31,7 +31,8 @@ import {
   NavSection,
 } from '../types/media';
 import { formatBytes, formatDuration, getFormatCompatibilityMatrix, normalizeSearchText } from '../utils/classifier';
-import { APP_CHANGELOG_V110, APP_RELEASE_NAME, APP_VERSION, triggerSplashReplay } from '../utils/appVersion';
+import { APP_CHANGELOG_V110, APP_CHANGELOG_V200, APP_RELEASE_NAME, APP_VERSION, triggerSplashReplay } from '../utils/appVersion';
+import { UpdateCheckCard } from './UpdateCheckCard';
 import { translate } from '../utils/i18n';
 import { computeStorageHealth } from '../utils/onboardingAndUx';
 import { playUiClickSound } from '../utils/uiSounds';
@@ -1849,15 +1850,17 @@ export const SettingsView: React.FC = () => {
                 </button>
               </div>
 
+              <UpdateCheckCard />
+
               <div
                 className="rounded-xl border p-3.5 flex flex-col gap-2.5 text-xs"
                 style={{ backgroundColor: 'var(--nm-surface-muted)', borderColor: 'var(--nm-border-subtle)' }}
               >
                 <p className="font-semibold" style={{ color: 'var(--nm-text)' }}>
-                  Novidades da atualização {APP_VERSION}
+                  Novidades da atualização {APP_VERSION} ({APP_RELEASE_NAME})
                 </p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  {APP_CHANGELOG_V110.map((entry) => (
+                  {APP_CHANGELOG_V200.map((entry) => (
                     <div key={entry.title} className="space-y-0.5">
                       <p className="font-semibold" style={{ color: 'var(--nm-accent-bright)' }}>
                         {entry.title}
@@ -1867,6 +1870,23 @@ export const SettingsView: React.FC = () => {
                       </p>
                     </div>
                   ))}
+                </div>
+                <div className="pt-2 mt-1 border-t" style={{ borderColor: 'var(--nm-border-subtle)' }}>
+                  <p className="text-[11px] font-semibold mb-2" style={{ color: 'var(--nm-text-secondary)' }}>
+                    Histórico — v1.1.0
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {APP_CHANGELOG_V110.map((entry) => (
+                      <div key={entry.title} className="space-y-0.5 opacity-80">
+                        <p className="font-medium text-[11px]" style={{ color: 'var(--nm-text)' }}>
+                          {entry.title}
+                        </p>
+                        <p className="text-[10px]" style={{ color: 'var(--nm-text-secondary)' }}>
+                          {entry.detail}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               </div>
 

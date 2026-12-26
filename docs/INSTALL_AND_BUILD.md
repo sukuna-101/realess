@@ -1,19 +1,22 @@
-# Instalação, Build e Empacotamento — NEXUS MEDIA 1.1.0
+# Instalação, Build e Empacotamento — NEXUS MEDIA v2.0.0 (Master 2.0)
+
+Consulte também o relatório completo em [`docs/MASTER_2_0_REPORT.md`](./MASTER_2_0_REPORT.md).
+Para gerar um arquivo ZIP limpo do código-fonte: `node scripts/create-project-zip.mjs`.
 
 ## 1. Release Automática de Todas as Plataformas (Recomendado)
 
 O repositório está pronto para gerar **todos os executáveis e instaladores** automaticamente no GitHub Actions:
-- **Android:** `NEXUS-MEDIA-v1.1.0-android-debug.apk` (e APK/AAB assinado se as chaves estiverem nos Secrets)
-- **Windows:** `NEXUS-MEDIA-Setup-1.1.0-x64.exe` (instalador NSIS) e `NEXUS-MEDIA-Portable-1.1.0-x64.exe`
-- **Linux:** `NEXUS-MEDIA-1.1.0-x64.AppImage` e `NEXUS-MEDIA-1.1.0-x64.deb`
-- **iOS:** `NEXUS-MEDIA-v1.1.0-ios-unsigned.ipa` (para instalar via AltStore/Sideloadly ou assinar no Xcode)
+- **Android:** `NEXUS-MEDIA-v2.0.0-android-universal.apk` (compatível com todos os modelos Redmi/Xiaomi/POCO/Samsung/Motorola Android 6.0+ 32/64-bit; APK/AAB assinado se os secrets `ANDROID_KEYSTORE_*` estiverem configurados)
+- **Windows:** `NEXUS-MEDIA-Setup-2.0.0-x64.exe` (instalador NSIS) e `NEXUS-MEDIA-Portable-2.0.0-x64.exe`
+- **Linux:** `NEXUS-MEDIA-2.0.0-x64.AppImage` e `NEXUS-MEDIA-2.0.0-x64.deb`
+- **iOS:** `NEXUS-MEDIA-v2.0.0-ios-unsigned.ipa` (para instalar via AltStore/Sideloadly ou assinar no Xcode)
 
-### Como gerar a Release `v1.1.0`
+### Como gerar a Release `v2.0.0`
 1. Envie o código atualizado para o repositório no GitHub (`main`).
 2. Crie e envie a tag de versão:
    ```bash
-   git tag v1.1.0
-   git push origin v1.1.0
+   git tag v2.0.0
+   git push origin v2.0.0
    ```
 3. O workflow `.github/workflows/release-all.yml` compila Android, Windows, Linux e iOS em paralelo e publica uma **GitHub Release** com todos os instaladores anexados.
    - Você também pode disparar manualmente em **Actions → Release All Platforms → Run workflow**.

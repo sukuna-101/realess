@@ -24,7 +24,7 @@ import {
 import { shouldSkipAutoImportByRules } from '../services/libraryService';
 import { probeAndHashViaWorker, probeMediaMetadata } from '../services/mediaProbe';
 import { computeSha256, NexusBackupBundle, storageDb } from '../services/storageDb';
-import { syncNativePlaybackAndWidgets } from '../services/nativeBridge';
+import { subscribeNativeMediaActions, syncNativePlaybackAndWidgets } from '../services/nativeBridge';
 import { buildShuffledOrder, getNextShuffledTrackId } from '../utils/vault';
 import { createSeedMediaItems, createSeedPlaylists } from '../data/seedLibrary';
 import {
@@ -1324,15 +1324,26 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             ? libraryRef.current.find((m) => m.id === currentMediaIdRef.current)
             : undefined;
           if (curItem) {
-            void syncNativePlaybackAndWidgets({
+            const payload = {
               title: curItem.title,
               artist: curItem.artist,
               album: curItem.album,
               coverUrl: curItem.coverUrl,
               isPlaying: !audioEngine.getAudioElement().paused,
+              isFavorite: Boolean(curItem.favorite),
               positionSec: t,
               durationSec: dur || curItem.durationSec || 0,
-            });
+            };
+            void syncNativePlaybackAndWidgets(payload);
+            if (typeof BroadcastChannel !== 'undefined') {
+              try {
+                const ch = new BroadcastChannel('nexus-media-sync');
+                ch.postMessage({ type: 'state', payload });
+                ch.close();
+              } catch {
+                // Ignore restricted BroadcastChannel
+              }
+            }
           }
         }
 
@@ -1479,6 +1490,87 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       // Ignore restricted mediaSession environments
     }
   }, [currentMedia, isPlaying, nextTrack, prevTrack, seekTo, stopPlayback, togglePlay]);
+
+  // Immediate sync & bidirectional listeners for OS Lock Screen, Widgets, Tray & Desktop Mini Player
+  useEffect(() => {
+    const pushNow = () => {
+      if (!currentMedia) return;
+      const audio = audioEngine.getAudioElement();
+      const payload = {
+        title: currentMedia.title,
+        artist: currentMedia.artist,
+        album: currentMedia.album,
+        coverUrl: currentMedia.coverUrl,
+        isPlaying,
+        isFavorite: Boolean(currentMedia.favorite),
+        positionSec: Number.isFinite(audio.currentTime) ? audio.currentTime : 0,
+        durationSec:
+          Number.isFinite(audio.duration) && audio.duration > 0
+            ? audio.duration
+            : currentMedia.durationSec || 0,
+      };
+      void syncNativePlaybackAndWidgets(payload);
+      if (typeof BroadcastChannel !== 'undefined') {
+        try {
+          const ch = new BroadcastChannel('nexus-media-sync');
+          ch.postMessage({ type: 'state', payload });
+          ch.close();
+        } catch {
+          // ignore
+        }
+      }
+    };
+
+    pushNow();
+
+    const handleAction = (evt: { action: string; value?: number }) => {
+      switch (evt.action) {
+        case 'play':
+          if (!isPlaying) void togglePlay();
+          break;
+        case 'pause':
+          audioEngine.pause();
+          break;
+        case 'toggle':
+          void togglePlay();
+          break;
+        case 'next':
+          void nextTrack(false);
+          break;
+        case 'prev':
+          void prevTrack();
+          break;
+        case 'seek':
+          if (typeof evt.value === 'number' && Number.isFinite(evt.value)) seekTo(evt.value);
+          break;
+        case 'like': {
+          const favId = currentMediaIdRef.current;
+          const target = favId ? libraryRef.current.find((m) => m.id === favId) : undefined;
+          if (target) {
+            const updated = { ...target, favorite: !target.favorite };
+            setLibrary((prev) => prev.map((m) => (m.id === target.id ? updated : m)));
+            void storageDb.saveMedia(updated);
+          }
+          break;
+        }
+      }
+    };
+
+    const unsubNative = subscribeNativeMediaActions(handleAction);
+
+    const ch = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('nexus-media-sync') : null;
+    if (ch) {
+      ch.onmessage = (e) => {
+        if (e.data?.type === 'request-state') pushNow();
+        else if (e.data?.type === 'action' && e.data.payload) handleAction(e.data.payload);
+      };
+    }
+
+    return () => {
+      unsubNative();
+      ch?.close();
+    };
+  }, [currentMedia, isPlaying, nextTrack, prevTrack, seekTo, togglePlay]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {

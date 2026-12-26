@@ -5,22 +5,24 @@ import { APP_VERSION } from '../utils/appVersion';
 interface SplashScreenProps {
   accentHex?: string;
   accentBrightHex?: string;
+  onVisibilityChange?: (active: boolean) => void;
   onDone?: () => void;
 }
 
-const SESSION_KEY = 'nm_splash_shown_v110';
+const SESSION_KEY = 'nm_splash_shown_v200';
 
 /**
- * Full-screen animated entry loading screen inspired by Reprodutor de Música v4.6.1:
- * - Deep obsidian canvas with atmospheric bottom violet/accent radial glow
- * - Glowing circular emblem with vinyl grooves and slow orbiting light arc
- * - Clean NEXUS MEDIA typography, animated soundwave bars, and subtle v1.1.0 label
- * - Smooth bottom loading bar with staged loading caption (tap anywhere to skip)
+ * 100% opaque full-screen launch screen (Master 2.0 §6):
+ * - Solid obsidian backing (#050508) guarantees ZERO bleed-through of underlying UI on any GPU/platform
+ * - Dark Romance atmospheric purple/crimson radial glow rendered INSIDE the opaque frame
+ * - Smooth fade transition once the app shell is ready
  * - Supports live replay via window event 'nm:replay-splash'
+ * - Respects prefers-reduced-motion
  */
 export const SplashScreen: React.FC<SplashScreenProps> = ({
-  accentHex = '#FF6A00',
-  accentBrightHex = '#FF9D3B',
+  accentHex = '#B00020',
+  accentBrightHex = '#FF2E4C',
+  onVisibilityChange,
   onDone,
 }) => {
   const [visible, setVisible] = useState<boolean>(() => {
@@ -41,15 +43,20 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
     timersRef.current = [];
   }, []);
 
+  useEffect(() => {
+    onVisibilityChange?.(visible && !fading);
+  }, [visible, fading, onVisibilityChange]);
+
   const dismiss = useCallback(() => {
     clearTimers();
     setFading(true);
     const t = window.setTimeout(() => {
       setVisible(false);
+      onVisibilityChange?.(false);
       onDone?.();
-    }, 260);
+    }, 280);
     timersRef.current.push(t);
-  }, [clearTimers, onDone]);
+  }, [clearTimers, onDone, onVisibilityChange]);
 
   useEffect(() => {
     const handleReplay = () => {
@@ -76,62 +83,73 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
       window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
     if (prefersReduced) {
-      timersRef.current.push(window.setTimeout(() => setFading(true), 160));
+      timersRef.current.push(window.setTimeout(() => setFading(true), 180));
       timersRef.current.push(
         window.setTimeout(() => {
           setVisible(false);
+          onVisibilityChange?.(false);
           onDone?.();
-        }, 300)
+        }, 320)
       );
       return clearTimers;
     }
 
     setStageIndex(0);
-    timersRef.current.push(window.setTimeout(() => setStageIndex(1), 620));
-    timersRef.current.push(window.setTimeout(() => setStageIndex(2), 1320));
-    timersRef.current.push(window.setTimeout(() => setFading(true), 1780));
+    timersRef.current.push(window.setTimeout(() => setStageIndex(1), 550));
+    timersRef.current.push(window.setTimeout(() => setStageIndex(2), 1200));
+    timersRef.current.push(window.setTimeout(() => setFading(true), 1650));
     timersRef.current.push(
       window.setTimeout(() => {
         setVisible(false);
+        onVisibilityChange?.(false);
         onDone?.();
-      }, 2140)
+      }, 2020)
     );
 
     return clearTimers;
-  }, [clearTimers, onDone, runKey, visible]);
+  }, [clearTimers, onDone, onVisibilityChange, runKey, visible]);
 
   if (!visible) return null;
 
   const stages = [
-    'Carregando sua biblioteca local...',
-    'Preparando motor de áudio...',
-    'Tudo pronto',
+    'Inicializando NEXUS MEDIA...',
+    'Preparando motor de áudio e biblioteca...',
+    'Pronto para reproduzir',
   ];
 
   return (
     <div
       key={runKey}
-      role="status"
-      aria-live="polite"
+      role="dialog"
+      aria-modal="true"
       aria-label="Carregando NEXUS MEDIA"
       onClick={dismiss}
-      className="fixed inset-0 z-[120] flex flex-col items-center justify-between px-8 py-14 select-none cursor-pointer transition-opacity duration-300"
+      className="fixed inset-0 z-[9999] flex flex-col items-center justify-between px-8 py-14 select-none cursor-pointer transition-opacity duration-300 isolate"
       style={{
+        backgroundColor: '#050508',
         opacity: fading ? 0 : 1,
-        background: `radial-gradient(ellipse 95% 58% at 50% 106%, rgba(102, 36, 176, 0.56) 0%, rgba(22, 12, 38, 0.92) 48%, #050508 86%)`,
+        pointerEvents: fading ? 'none' : 'auto',
       }}
     >
-      {/* Top quiet spacing */}
+      {/* Solid opaque inner ambient backdrop (never bleeds content behind) */}
+      <div
+        aria-hidden="true"
+        className="absolute inset-0 -z-10"
+        style={{
+          backgroundColor: '#050508',
+          backgroundImage: `radial-gradient(ellipse 92% 62% at 50% 106%, rgba(114, 34, 178, 0.52) 0%, rgba(42, 10, 34, 0.94) 44%, #050508 82%), radial-gradient(ellipse 65% 38% at 50% -10%, ${accentHex}33 0%, transparent 72%)`,
+        }}
+      />
+
       <div className="h-6 flex items-center">
-        <span className="text-[11px] font-mono-tabular tracking-[0.2em] text-white/35">
-          v{APP_VERSION}
+        <span className="text-[11px] font-mono-tabular tracking-[0.22em] text-white/45">
+          v{APP_VERSION} · MASTER
         </span>
       </div>
 
-      {/* Center Emblem + Title + Subtle Wave */}
+      {/* Center Emblem + Title + Animated Soundwave */}
       <div className="flex flex-col items-center gap-6 nm-splash-pop">
         <div className="relative flex items-center justify-center w-36 h-36">
-          {/* Outer atmospheric halo */}
           <div
             aria-hidden="true"
             className="absolute inset-0 rounded-full blur-2xl nm-splash-glow"
@@ -140,7 +158,6 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
             }}
           />
 
-          {/* Orbiting luminous vinyl ring arc */}
           <svg
             viewBox="0 0 144 144"
             aria-hidden="true"
@@ -151,7 +168,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
               cy="72"
               r="67"
               fill="none"
-              stroke="rgba(255,255,255,0.08)"
+              stroke="rgba(255,255,255,0.10)"
               strokeWidth="1.5"
             />
             <circle
@@ -160,28 +177,27 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
               r="67"
               fill="none"
               stroke={accentBrightHex}
-              strokeWidth="2.2"
+              strokeWidth="2.4"
               strokeLinecap="round"
               strokeDasharray="88 340"
               style={{ filter: `drop-shadow(0 0 8px ${accentBrightHex})` }}
             />
           </svg>
 
-          {/* Vinyl Disc Ring Emblem */}
           <div
             className="relative w-[108px] h-[108px] rounded-full flex items-center justify-center shadow-2xl"
             style={{
               background:
-                'radial-gradient(circle at center, rgba(22,18,28,0.96) 0%, rgba(8,8,12,0.98) 54%, rgba(28,22,36,0.96) 56%, rgba(8,8,12,0.98) 72%, rgba(24,20,30,0.96) 74%, rgba(5,5,8,0.99) 100%)',
-              border: `2px solid ${accentBrightHex}CC`,
-              boxShadow: `0 0 38px ${accentHex}66, inset 0 0 22px ${accentHex}2E`,
+                'radial-gradient(circle at center, #18121E 0%, #09080D 54%, #1C1422 56%, #08070B 72%, #19121F 74%, #050508 100%)',
+              border: `2px solid ${accentBrightHex}D9`,
+              boxShadow: `0 0 42px ${accentHex}6E, inset 0 0 24px ${accentHex}33`,
             }}
           >
             <div
               className="w-[68px] h-[68px] rounded-full flex items-center justify-center"
               style={{
-                background: `linear-gradient(145deg, ${accentBrightHex}28 0%, rgba(0,0,0,0.55) 100%)`,
-                border: `1px solid ${accentBrightHex}66`,
+                background: `linear-gradient(145deg, ${accentBrightHex}33 0%, #07060A 100%)`,
+                border: `1px solid ${accentBrightHex}77`,
               }}
             >
               <Music2
@@ -197,14 +213,14 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
           <h1 className="font-sans text-[28px] font-bold tracking-tight text-white leading-none">
             NEXUS <span style={{ color: accentBrightHex }}>MEDIA</span>
           </h1>
-          <div className="flex items-center gap-2.5 text-white/55">
+          <div className="flex items-center gap-2.5 text-white/60">
             <span className="nm-playing-bars" aria-hidden="true">
               <span style={{ backgroundColor: accentBrightHex }} />
               <span style={{ backgroundColor: accentHex }} />
               <span style={{ backgroundColor: accentBrightHex }} />
             </span>
-            <p className="text-xs font-medium tracking-[0.14em] uppercase">
-              Música · Som · Estilo
+            <p className="text-xs font-medium tracking-[0.16em] uppercase">
+              Dark Romance · Hi-Fi Local
             </p>
           </div>
         </div>
@@ -224,7 +240,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
             }}
           />
         </div>
-        <p className="text-[11px] font-medium text-white/50 tracking-wide transition-opacity duration-200">
+        <p className="text-[11px] font-medium text-white/55 tracking-wide transition-opacity duration-200">
           {stages[stageIndex] ?? stages[0]}
         </p>
       </div>

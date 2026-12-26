@@ -19,9 +19,12 @@ import { translate } from './utils/i18n';
 import { FloatingMediaWidgets } from './components/FloatingMediaWidgets';
 import { QuickRingtoneModal } from './components/QuickRingtoneModal';
 import { SplashScreen } from './components/SplashScreen';
-import { MobileThemeStudioSheet } from './components/mobile/MobileThemeStudioSheet';
+import { DesktopMiniPlayer } from './components/DesktopMiniPlayer';
+import { NexusStudioModal } from './components/NexusStudioModal';
 import { MusicScannerModal } from './components/MusicScannerModal';
 import { PlayerSkinPickerModal } from './components/PlayerSkinPickerModal';
+import { getElectronAPI } from './services/nativeBridge';
+import { applyStudioVarsToDocument, loadSavedStudioConfig } from './utils/nexusStudio';
 
 const AnalyticsView = React.lazy(() => import('./components/AnalyticsView').then((m) => ({ default: m.AnalyticsView })));
 const AudioLabView = React.lazy(() => import('./components/AudioLabView').then((m) => ({ default: m.AudioLabView })));
@@ -77,6 +80,35 @@ const NexusShell: React.FC = () => {
   const [desktopThemeStudioOpen, setDesktopThemeStudioOpen] = useState(false);
   const [desktopScannerOpen, setDesktopScannerOpen] = useState(false);
   const [desktopSkinPickerOpen, setDesktopSkinPickerOpen] = useState(false);
+  const [splashBlocking, setSplashBlocking] = useState(false);
+
+  const openDesktopMiniPlayer = () => {
+    const electron = getElectronAPI();
+    if (electron) {
+      void electron.miniPlayer.toggle();
+      return;
+    }
+    if (typeof window !== 'undefined') {
+      const popupUrl = `${window.location.origin}/?mode=mini-player`;
+      window.open(popupUrl, 'nexus_mini_player', 'width=390,height=176,menubar=no,toolbar=no,location=no,status=no');
+    }
+  };
+
+  // Apply desktop-exclusive Nexus Studio CSS vars only on desktop viewports
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const syncStudio = () => {
+      if (window.innerWidth >= 768) {
+        const saved = loadSavedStudioConfig();
+        if (saved?.enabled) applyStudioVarsToDocument(saved);
+      } else {
+        applyStudioVarsToDocument(null);
+      }
+    };
+    syncStudio();
+    window.addEventListener('resize', syncStudio);
+    return () => window.removeEventListener('resize', syncStudio);
+  }, []);
 
   const compactIdleRightPanel = currentMedia === null && library.length === 0;
 
@@ -150,10 +182,11 @@ const NexusShell: React.FC = () => {
 
   return (
     <div className="min-h-screen w-full relative" style={{ backgroundColor: 'var(--nm-bg)', color: 'var(--nm-text)' }}>
-      {/* Animated Launch Splash Screen (once per session, respects prefers-reduced-motion) */}
+      {/* Animated Launch Splash Screen (100% opaque, zero bleed-through) */}
       <SplashScreen
         accentHex={resolvedTheme.cssVars['--nm-accent']}
         accentBrightHex={resolvedTheme.cssVars['--nm-accent-bright']}
+        onVisibilityChange={setSplashBlocking}
       />
 
       {/* Desktop Optional Wallpaper Backdrop */}
@@ -180,7 +213,11 @@ const NexusShell: React.FC = () => {
       )}
 
       {/* Desktop Multi-Panel Shell */}
-      <div className="hidden md:flex flex-col h-screen overflow-hidden relative z-10">
+      <div
+        className="hidden md:flex flex-col h-screen overflow-hidden relative z-10"
+        style={{ visibility: splashBlocking ? 'hidden' : 'visible' }}
+        aria-hidden={splashBlocking || undefined}
+      >
         <div className="flex flex-1 min-h-0">
           <Sidebar />
 
@@ -190,6 +227,7 @@ const NexusShell: React.FC = () => {
               onToggleRightPanels={() => setShowRightPanels((p) => !p)}
               onOpenThemeStudio={() => setDesktopThemeStudioOpen(true)}
               onOpenScanner={() => setDesktopScannerOpen(true)}
+              onOpenMiniPlayer={openDesktopMiniPlayer}
             />
 
             <div className="flex-1 min-h-0 flex overflow-hidden">
@@ -257,13 +295,19 @@ const NexusShell: React.FC = () => {
         <BottomPlayerBar
           onToggleQueue={() => setQueueOpen((p) => !p)}
           onOpenSkinPicker={() => setDesktopSkinPickerOpen(true)}
+          onOpenMiniPlayer={openDesktopMiniPlayer}
         />
       </div>
 
       {/* Dedicated Mobile Experience */}
-      <ErrorBoundary sectionName="Mobile">
-        <MobileShell onOpenQueue={() => setQueueOpen(true)} />
-      </ErrorBoundary>
+      <div
+        style={{ visibility: splashBlocking ? 'hidden' : 'visible' }}
+        aria-hidden={splashBlocking || undefined}
+      >
+        <ErrorBoundary sectionName="Mobile">
+          <MobileShell onOpenQueue={() => setQueueOpen(true)} />
+        </ErrorBoundary>
+      </div>
 
       {/* Shared Drawers & Lazy Modals */}
       <AddContentModal />
@@ -276,10 +320,10 @@ const NexusShell: React.FC = () => {
       </Suspense>
       <FloatingMediaWidgets />
       <QuickRingtoneModal />
-      <MobileThemeStudioSheet
+      <NexusStudioModal
         open={desktopThemeStudioOpen}
-        palette={resolvedTheme.mobilePalette}
         onClose={() => setDesktopThemeStudioOpen(false)}
+        onOpenMiniPlayerPopup={openDesktopMiniPlayer}
       />
       <MusicScannerModal
         open={desktopScannerOpen}
@@ -486,6 +530,14 @@ const NexusShell: React.FC = () => {
 };
 
 export default function App() {
+  const isMiniPlayerMode =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('mode') === 'mini-player';
+
+  if (isMiniPlayerMode) {
+    return <DesktopMiniPlayer />;
+  }
+
   return (
     <NexusProvider>
       <NexusShell />

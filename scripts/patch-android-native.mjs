@@ -10,16 +10,17 @@ if (!fs.existsSync(androidRoot)) {
 
 // Read version from package.json so APK versionName/versionCode stay in sync
 const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
-const appVersion = String(pkg.version || '1.1.0').trim();
-const [major = 1, minor = 0, patch = 0] = appVersion
+const appVersion = String(pkg.version || '2.0.0').trim();
+const [major = 2, minor = 0, patch = 0] = appVersion
   .split(/[.+-]/)
   .map((part) => Number.parseInt(part, 10) || 0);
 const versionCode = Math.max(1, major * 10000 + minor * 100 + patch);
 
-// 1. Copy Kotlin plugins, widgets, and XML resources
+// 1. Copy Kotlin plugins, widgets, drawables, layouts, and XML resources
 const copies = [
   ['native/android/src/main/java/app/nexusmedia/plugins', 'android/app/src/main/java/app/nexusmedia/plugins'],
   ['native/android/src/main/java/app/nexusmedia/widgets', 'android/app/src/main/java/app/nexusmedia/widgets'],
+  ['native/android/src/main/res/drawable', 'android/app/src/main/res/drawable'],
   ['native/android/src/main/res/layout', 'android/app/src/main/res/layout'],
   ['native/android/src/main/res/xml', 'android/app/src/main/res/xml'],
 ];
@@ -27,18 +28,51 @@ const copies = [
 for (const [srcRel, dstRel] of copies) {
   const src = path.resolve(rootDir, srcRel);
   const dst = path.resolve(rootDir, dstRel);
-  if (!fs.existsSync(src)) continue;
+  if (!fs.existsSync(src)) {
+    console.warn(`Source folder missing (skipped): ${srcRel}`);
+    continue;
+  }
   fs.mkdirSync(dst, { recursive: true });
   for (const file of fs.readdirSync(src)) {
-    fs.copyFileSync(path.join(src, file), path.join(dst, file));
+    const srcFile = path.join(src, file);
+    if (!fs.statSync(srcFile).isFile()) continue;
+    fs.copyFileSync(srcFile, path.join(dst, file));
+  }
+}
+
+// Ensure critical widget XML info file always exists even if a partial checkout occurred
+const resDir = path.join(androidRoot, 'app/src/main/res');
+const xmlDir = path.join(resDir, 'xml');
+const layoutDir = path.join(resDir, 'layout');
+const drawableDir = path.join(resDir, 'drawable');
+const valuesDir = path.join(resDir, 'values');
+fs.mkdirSync(xmlDir, { recursive: true });
+fs.mkdirSync(layoutDir, { recursive: true });
+fs.mkdirSync(drawableDir, { recursive: true });
+fs.mkdirSync(valuesDir, { recursive: true });
+
+// Safety fallback so AAPT2 never fails on missing nexus_player_widget_info.xml
+const requiredWidgetInfo = [
+  ['nexus_player_widget_info.xml', 'widget_nexus_player', '250dp', '68dp'],
+  ['nexus_widget_compact_info.xml', 'widget_nexus_compact', '220dp', '56dp'],
+  ['nexus_widget_expanded_info.xml', 'widget_nexus_expanded', '280dp', '130dp'],
+  ['nexus_widget_minimal_info.xml', 'widget_nexus_minimal', '146dp', '48dp'],
+  ['nexus_widget_dark_romance_info.xml', 'widget_nexus_dark_romance', '250dp', '110dp'],
+  ['nexus_widget_custom_info.xml', 'widget_nexus_custom', '250dp', '76dp'],
+];
+for (const [xmlFile, layoutName, minW, minH] of requiredWidgetInfo) {
+  const xmlPath = path.join(xmlDir, xmlFile);
+  if (!fs.existsSync(xmlPath)) {
+    fs.writeFileSync(
+      xmlPath,
+      `<?xml version="1.0" encoding="utf-8"?>\n<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"\n    android:initialLayout="@layout/${layoutName}"\n    android:minWidth="${minW}"\n    android:minHeight="${minH}"\n    android:resizeMode="horizontal|vertical"\n    android:updatePeriodMillis="0"\n    android:widgetCategory="home_screen" />\n`,
+      'utf8'
+    );
+    console.warn(`Generated fallback widget info XML: ${xmlFile}`);
   }
 }
 
 // 2. Replace default Capacitor launcher icons with NEXUS MEDIA icons & #050508 color resource
-const resDir = path.join(androidRoot, 'app/src/main/res');
-const valuesDir = path.join(resDir, 'values');
-fs.mkdirSync(valuesDir, { recursive: true });
-
 const icon512 = path.join(rootDir, 'public/pwa-512x512.png');
 const iconMaskable = path.join(rootDir, 'public/pwa-maskable-512x512.png');
 const icon192 = path.join(rootDir, 'public/pwa-192x192.png');
@@ -118,6 +152,22 @@ if (fs.existsSync(stringsPath)) {
     /(<string name="title_activity_main">)[^<]+(<\/string>)/,
     '$1NEXUS MEDIA$2'
   );
+  const widgetLabels = [
+    ['widget_compact_label', 'NEXUS MEDIA — Compacto'],
+    ['widget_horizontal_label', 'NEXUS MEDIA — Horizontal'],
+    ['widget_expanded_label', 'NEXUS MEDIA — Expandido'],
+    ['widget_minimal_label', 'NEXUS MEDIA — Minimalista'],
+    ['widget_dark_romance_label', 'NEXUS MEDIA — Dark Romance'],
+    ['widget_custom_label', 'NEXUS MEDIA — Personalizável'],
+  ];
+  for (const [key, label] of widgetLabels) {
+    if (!stringsXml.includes(`name="${key}"`)) {
+      stringsXml = stringsXml.replace(
+        '</resources>',
+        `    <string name="${key}">${label}</string>\n</resources>`
+      );
+    }
+  }
   fs.writeFileSync(stringsPath, stringsXml, 'utf8');
 }
 
@@ -145,7 +195,7 @@ if (fs.existsSync(rootGradlePath)) {
   }
 }
 
-// 5. Ensure android/app/build.gradle applies kotlin-android, matches jvmTarget, sets universal ABIs (32/64-bit), syncs version & adds androidx.documentfile
+// 5. Ensure android/app/build.gradle applies kotlin-android, matches jvmTarget, universal ABIs, androidx.media & documentfile
 const appGradlePath = path.join(androidRoot, 'app/build.gradle');
 if (fs.existsSync(appGradlePath)) {
   let appGradle = fs.readFileSync(appGradlePath, 'utf8');
@@ -160,7 +210,6 @@ if (fs.existsSync(appGradlePath)) {
     );
   }
 
-  // Detect Java compileOptions version from Capacitor template (defaults to 21 on Cap 7)
   const javaVerMatch = appGradle.match(/JavaVersion\.VERSION_(\d+)/);
   const jvmTarget = javaVerMatch ? javaVerMatch[1] : '21';
 
@@ -190,22 +239,24 @@ if (fs.existsSync(appGradlePath)) {
     );
   }
 
-  if (!appGradle.includes('androidx.documentfile:documentfile')) {
-    appGradle = appGradle.replace(
-      /(dependencies\s*\{)/,
-      `$1\n    implementation "androidx.documentfile:documentfile:1.0.1"`
-    );
+  const extraDeps = [
+    ['androidx.documentfile:documentfile', '    implementation "androidx.documentfile:documentfile:1.0.1"'],
+    ['androidx.media:media', '    implementation "androidx.media:media:1.7.0"'],
+  ];
+  for (const [needle, depLine] of extraDeps) {
+    if (!appGradle.includes(needle)) {
+      appGradle = appGradle.replace(/(dependencies\s*\{)/, `$1\n${depLine}`);
+    }
   }
   fs.writeFileSync(appGradlePath, appGradle, 'utf8');
-  console.log(`Configured Android Kotlin jvmTarget=${jvmTarget}, universal ABIs, versionName=${appVersion}, versionCode=${versionCode}.`);
+  console.log(`Configured Android Kotlin jvmTarget=${jvmTarget}, universal ABIs, androidx.media, versionName=${appVersion}, versionCode=${versionCode}.`);
 }
 
-// 6. Patch AndroidManifest.xml with broad Redmi/MIUI/HyperOS compatibility, permissions, services & widget
+// 6. Patch AndroidManifest.xml with broad Redmi/MIUI/HyperOS compatibility, permissions, services & all 6 widgets
 const manifestPath = path.join(androidRoot, 'app/src/main/AndroidManifest.xml');
 if (fs.existsSync(manifestPath)) {
   let xml = fs.readFileSync(manifestPath, 'utf8');
 
-  // Support all screen sizes/densities (Redmi A, C, Note, Turbo, K, Redmi Pad)
   if (!xml.includes('<supports-screens')) {
     xml = xml.replace(
       '</manifest>',
@@ -219,7 +270,6 @@ if (fs.existsSync(manifestPath)) {
     );
   }
 
-  // Safely add MIUI/HyperOS friendly <application> attributes without duplicating
   const appTagMatch = xml.match(/<application\b[^>]*>/);
   if (appTagMatch) {
     let appTag = appTagMatch[0];
@@ -267,8 +317,37 @@ if (fs.existsSync(manifestPath)) {
             android:name="app.nexusmedia.plugins.NexusFloatingLyricsService"
             android:enabled="true"
             android:exported="false" />
+        <service
+            android:name="app.nexusmedia.plugins.NexusFloatingPlayerService"
+            android:enabled="true"
+            android:exported="false" />
         <receiver
-            android:name="app.nexusmedia.widgets.NexusPlayerWidgetProvider"
+            android:name="app.nexusmedia.plugins.NexusMediaActionReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="app.nexusmedia.action.PREV" />
+                <action android:name="app.nexusmedia.action.TOGGLE" />
+                <action android:name="app.nexusmedia.action.PLAY" />
+                <action android:name="app.nexusmedia.action.PAUSE" />
+                <action android:name="app.nexusmedia.action.NEXT" />
+                <action android:name="app.nexusmedia.action.LIKE" />
+                <action android:name="app.nexusmedia.action.SEEK" />
+            </intent-filter>
+        </receiver>
+        <receiver
+            android:name="app.nexusmedia.widgets.NexusCompactWidgetProvider"
+            android:label="@string/widget_compact_label"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/nexus_widget_compact_info" />
+        </receiver>
+        <receiver
+            android:name="app.nexusmedia.widgets.NexusHorizontalWidgetProvider"
+            android:label="@string/widget_horizontal_label"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
@@ -277,11 +356,63 @@ if (fs.existsSync(manifestPath)) {
                 android:name="android.appwidget.provider"
                 android:resource="@xml/nexus_player_widget_info" />
         </receiver>
+        <receiver
+            android:name="app.nexusmedia.widgets.NexusExpandedWidgetProvider"
+            android:label="@string/widget_expanded_label"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/nexus_widget_expanded_info" />
+        </receiver>
+        <receiver
+            android:name="app.nexusmedia.widgets.NexusMinimalWidgetProvider"
+            android:label="@string/widget_minimal_label"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/nexus_widget_minimal_info" />
+        </receiver>
+        <receiver
+            android:name="app.nexusmedia.widgets.NexusDarkRomanceWidgetProvider"
+            android:label="@string/widget_dark_romance_label"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/nexus_widget_dark_romance_info" />
+        </receiver>
+        <receiver
+            android:name="app.nexusmedia.widgets.NexusCustomWidgetProvider"
+            android:label="@string/widget_custom_label"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/nexus_widget_custom_info" />
+        </receiver>
 `;
   if (!xml.includes('NexusPlaybackForegroundService')) {
     xml = xml.replace('</application>', `${components}    </application>`);
   }
   fs.writeFileSync(manifestPath, xml, 'utf8');
+
+  // Verify every @xml/... resource referenced in AndroidManifest.xml actually exists
+  const xmlRefs = [...xml.matchAll(/@xml\/([a-zA-Z0-9_]+)/g)].map((m) => m[1]);
+  const missingXml = xmlRefs.filter((name) => !fs.existsSync(path.join(xmlDir, `${name}.xml`)));
+  if (missingXml.length > 0) {
+    console.error(`ERROR: Missing Android @xml resources referenced in AndroidManifest.xml: ${missingXml.join(', ')}`);
+    process.exit(1);
+  }
 }
 
 // 7. Register Capacitor plugins in MainActivity.java or MainActivity.kt
@@ -341,4 +472,4 @@ if (mainActivity) {
   }
 }
 
-console.log(`NEXUS MEDIA universal Android patch applied successfully (v${appVersion}, versionCode ${versionCode}).`);
+console.log(`NEXUS MEDIA Master 2.0 Android patch applied successfully (v${appVersion}, versionCode ${versionCode}, 6 widgets verified).`);

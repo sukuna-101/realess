@@ -23,13 +23,19 @@ import { ThemeStudioPanel } from '../ThemeStudioPanel';
 import { VaultPinGate } from '../VaultPinGate';
 import { useNexus } from '../../context/NexusContext';
 import { getPlatformCapabilities, getSyncMethodDescription } from '../../services/fileProviders';
-import { requestNativeBatteryExemption, requestNativeOverlayPermission } from '../../services/nativeBridge';
+import {
+  requestNativeBatteryExemption,
+  requestNativeOverlayPermission,
+  syncNativeFloatingPlayer,
+  updateAndroidCustomWidgetConfig,
+} from '../../services/nativeBridge';
 import { groupMusicByDirectory } from '../../services/libraryService';
 import { storageDb } from '../../services/storageDb';
 import { NavSection } from '../../types/media';
 import { formatBytes } from '../../utils/classifier';
-import { APP_CHANGELOG_V110, APP_RELEASE_NAME, APP_VERSION, triggerSplashReplay } from '../../utils/appVersion';
+import { APP_CHANGELOG_V110, APP_CHANGELOG_V200, APP_RELEASE_NAME, APP_VERSION, triggerSplashReplay } from '../../utils/appVersion';
 import { MobileSurfacePalette } from '../../utils/mobileMusicData';
+import { UpdateCheckCard } from '../UpdateCheckCard';
 
 type SettingsSubPage = 'main' | 'scan' | 'hidden' | 'backup' | 'transfer' | 'about';
 
@@ -97,6 +103,12 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
   const [hiddenTab, setHiddenTab] = useState<'pastas' | 'faixas'>('pastas');
   const [backupBusy, setBackupBusy] = useState(false);
   const [reprocessing, setReprocessing] = useState(false);
+  const [floatingPlayerOn, setFloatingPlayerOn] = useState(false);
+  const [widgetBgHex, setWidgetBgHex] = useState('#12101A');
+  const [widgetAccentHex, setWidgetAccentHex] = useState('#B00020');
+  const [widgetOpacity, setWidgetOpacity] = useState(92);
+  const [widgetShowProgress, setWidgetShowProgress] = useState(true);
+  const [widgetShowAlbum, setWidgetShowAlbum] = useState(true);
 
   const audioImportRef = useRef<HTMLInputElement | null>(null);
   const backupFileRef = useRef<HTMLInputElement | null>(null);
@@ -438,6 +450,30 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
                   />
                 </div>
 
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <p className="text-sm font-medium">Mini Player flutuante (Android)</p>
+                    <p className="text-xs" style={{ color: palette.textSecondary }}>
+                      Janela compacta sobre outros apps com controles de faixa (requer permissão)
+                    </p>
+                  </div>
+                  <ToggleSwitch
+                    checked={floatingPlayerOn}
+                    onChange={() => {
+                      const next = !floatingPlayerOn;
+                      setFloatingPlayerOn(next);
+                      if (next) void requestNativeOverlayPermission();
+                      void syncNativeFloatingPlayer({ enabled: next, title: 'NEXUS MEDIA', artist: '' }).then((shown) => {
+                        if (next && !shown) {
+                          pushToast('Conceda permissão de sobreposição nas configurações do Android.', 'info');
+                        }
+                      });
+                    }}
+                    label="Mini Player flutuante"
+                    palette={palette}
+                  />
+                </div>
+
                 <button
                   type="button"
                   onClick={() => {
@@ -458,7 +494,7 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
                     color: palette.text,
                   }}
                 >
-                  <span>Blindar segundo plano (Bateria Android)</span>
+                  <span>Blindar segundo plano (Redmi / HyperOS / MIUI)</span>
                   <ChevronRight className="w-4 h-4 shrink-0" style={{ color: palette.accent }} />
                 </button>
 
@@ -486,6 +522,98 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
                     ))}
                   </div>
                 </div>
+              </div>
+            </section>
+
+            {/* Widgets da Tela Inicial (Android) */}
+            <section className="flex flex-col gap-2">
+              <h2 className="text-xs font-bold uppercase tracking-wider px-1" style={{ color: palette.textSecondary }}>
+                Widgets da Tela Inicial (6 modelos Android)
+              </h2>
+              <div
+                className="rounded-2xl p-4 flex flex-col gap-3 text-xs"
+                style={{ backgroundColor: palette.surface, border: `1px solid ${palette.borderSubtle}` }}
+              >
+                <p style={{ color: palette.textSecondary }}>
+                  Pressione a tela inicial do celular → <b>Widgets → NEXUS MEDIA</b> para escolher entre: Compacto, Horizontal, Expandido, Minimalista, Dark Romance e Personalizável.
+                </p>
+                <div className="grid grid-cols-2 gap-3 pt-1">
+                  <label className="flex items-center justify-between gap-2">
+                    <span>Cor de fundo</span>
+                    <input
+                      type="color"
+                      value={widgetBgHex}
+                      onChange={(e) => setWidgetBgHex(e.target.value)}
+                      className="w-8 h-7 rounded bg-transparent cursor-pointer"
+                    />
+                  </label>
+                  <label className="flex items-center justify-between gap-2">
+                    <span>Cor do botão</span>
+                    <input
+                      type="color"
+                      value={widgetAccentHex}
+                      onChange={(e) => setWidgetAccentHex(e.target.value)}
+                      className="w-8 h-7 rounded bg-transparent cursor-pointer"
+                    />
+                  </label>
+                </div>
+                <label className="flex flex-col gap-1">
+                  <div className="flex justify-between">
+                    <span>Opacidade do widget personalizável</span>
+                    <span className="font-bold tabular-nums">{widgetOpacity}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={30}
+                    max={100}
+                    value={widgetOpacity}
+                    onChange={(e) => setWidgetOpacity(Number(e.target.value))}
+                    className="nm-range w-full"
+                  />
+                </label>
+                <div className="flex items-center justify-between gap-2">
+                  <span>Exibir progresso</span>
+                  <ToggleSwitch
+                    checked={widgetShowProgress}
+                    onChange={() => setWidgetShowProgress((v) => !v)}
+                    label="Exibir progresso no widget"
+                    palette={palette}
+                  />
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span>Exibir álbum</span>
+                  <ToggleSwitch
+                    checked={widgetShowAlbum}
+                    onChange={() => setWidgetShowAlbum((v) => !v)}
+                    label="Exibir álbum no widget"
+                    palette={palette}
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void updateAndroidCustomWidgetConfig({
+                      bgColor: widgetBgHex,
+                      accentColor: widgetAccentHex,
+                      textColor: '#FFFFFF',
+                      bgOpacity: widgetOpacity,
+                      showProgress: widgetShowProgress,
+                      showAlbum: widgetShowAlbum,
+                      showFavorite: true,
+                    }).then((saved) => {
+                      pushToast(
+                        saved
+                          ? 'Widget Personalizável atualizado na tela inicial!'
+                          : 'Configuração salva para uso no APK Android.',
+                        saved ? 'success' : 'info'
+                      );
+                    });
+                  }}
+                  className="w-full min-h-[42px] rounded-xl text-xs font-bold cursor-pointer"
+                  style={{ backgroundColor: palette.accent, color: palette.accentTextOnPrimary }}
+                >
+                  Aplicar ao Widget Personalizável
+                </button>
               </div>
             </section>
 
@@ -936,15 +1064,17 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
               </div>
             </div>
 
+            <UpdateCheckCard compact />
+
             <div
               className="rounded-2xl p-4 flex flex-col gap-2.5"
               style={{ backgroundColor: palette.surface, border: `1px solid ${palette.borderSubtle}` }}
             >
               <p className="text-xs font-bold" style={{ color: palette.text }}>
-                Novidades da versão {APP_VERSION}
+                Novidades da versão {APP_VERSION} ({APP_RELEASE_NAME})
               </p>
               <div className="flex flex-col gap-2">
-                {APP_CHANGELOG_V110.map((entry) => (
+                {APP_CHANGELOG_V200.map((entry) => (
                   <div key={entry.title} className="text-xs leading-snug">
                     <p className="font-semibold" style={{ color: palette.text }}>
                       {entry.title}
@@ -954,6 +1084,19 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
                     </p>
                   </div>
                 ))}
+              </div>
+              <div className="pt-2 mt-1" style={{ borderTop: `1px solid ${palette.borderSubtle}` }}>
+                <p className="text-[11px] font-bold mb-1.5" style={{ color: palette.textSecondary }}>
+                  Versão anterior — v1.1.0
+                </p>
+                <div className="flex flex-col gap-1.5 opacity-80">
+                  {APP_CHANGELOG_V110.map((entry) => (
+                    <div key={entry.title} className="text-[11px] leading-snug">
+                      <span className="font-semibold">{entry.title}: </span>
+                      <span style={{ color: palette.textSecondary }}>{entry.detail}</span>
+                    </div>
+                  ))}
+                </div>
               </div>
             </div>
           </div>

@@ -1,4 +1,4 @@
-const { app, BrowserWindow, shell, Menu } = require('electron');
+const { app, BrowserWindow, shell, Menu, Tray, ipcMain, globalShortcut, nativeImage } = require('electron');
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -8,6 +8,7 @@ app.setName('NEXUS MEDIA');
 // Fixed loopback port so IndexedDB, OPFS, and localStorage persist across restarts.
 const PREFERRED_PORT = 41783;
 const DIST_DIR = path.join(__dirname, '..', 'dist');
+const PRELOAD_PATH = path.join(__dirname, 'preload.cjs');
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -36,7 +37,69 @@ const MIME_TYPES = {
 };
 
 let server = null;
+let appBaseUrl = '';
 let mainWindow = null;
+let miniWindow = null;
+let tray = null;
+let isQuitting = false;
+let latestPlaybackState = {
+  title: 'NEXUS MEDIA',
+  artist: '',
+  album: '',
+  coverUrl: '',
+  isPlaying: false,
+  isFavorite: false,
+  positionSec: 0,
+  durationSec: 0,
+};
+
+let desktopSettings = {
+  alwaysOnTop: true,
+  borderless: false,
+  opacity: 0.96,
+  keepAliveOnClose: true,
+  startMinimized: false,
+  autoOpenMiniOnPlay: false,
+  shortcut: 'CommandOrControl+Shift+M',
+};
+
+function getConfigPath() {
+  return path.join(app.getPath('userData'), 'nexus-desktop-config.json');
+}
+
+function loadDesktopConfig() {
+  try {
+    const p = getConfigPath();
+    if (fs.existsSync(p)) {
+      const parsed = JSON.parse(fs.readFileSync(p, 'utf8'));
+      desktopSettings = { ...desktopSettings, ...parsed };
+    }
+  } catch {
+    // Use defaults
+  }
+}
+
+function saveDesktopConfig() {
+  try {
+    fs.writeFileSync(getConfigPath(), JSON.stringify(desktopSettings, null, 2), 'utf8');
+  } catch {
+    // Ignore restricted disk
+  }
+}
+
+function resolveIconPath() {
+  const iconCandidates = process.platform === 'win32'
+    ? [
+        path.join(__dirname, 'icon.ico'),
+        path.join(DIST_DIR, 'pwa-512x512.png'),
+        path.join(__dirname, '..', 'public', 'pwa-512x512.png'),
+      ]
+    : [
+        path.join(DIST_DIR, 'pwa-512x512.png'),
+        path.join(__dirname, '..', 'public', 'pwa-512x512.png'),
+      ];
+  return iconCandidates.find((p) => fs.existsSync(p));
+}
 
 function resolveSafeDistFile(urlPath) {
   const clean = decodeURIComponent((urlPath || '/').split('?')[0]);
@@ -95,20 +158,221 @@ function startStaticServer() {
   });
 }
 
-function createWindow(appUrl) {
-  Menu.setApplicationMenu(null);
+function broadcastDesktopSettings() {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('nexus:desktop-settings', desktopSettings);
+  }
+  if (miniWindow && !miniWindow.isDestroyed()) {
+    miniWindow.webContents.send('nexus:desktop-settings', desktopSettings);
+  }
+}
 
-  const iconCandidates = process.platform === 'win32'
-    ? [
-        path.join(__dirname, 'icon.ico'),
-        path.join(DIST_DIR, 'pwa-512x512.png'),
-        path.join(__dirname, '..', 'public', 'pwa-512x512.png'),
-      ]
-    : [
-        path.join(DIST_DIR, 'pwa-512x512.png'),
-        path.join(__dirname, '..', 'public', 'pwa-512x512.png'),
-      ];
-  const iconPath = iconCandidates.find((p) => fs.existsSync(p));
+function createMiniPlayerWindow() {
+  if (miniWindow && !miniWindow.isDestroyed()) {
+    miniWindow.show();
+    miniWindow.focus();
+    return miniWindow;
+  }
+
+  const iconPath = resolveIconPath();
+  const win = new BrowserWindow({
+    width: desktopSettings.borderless ? 320 : 380,
+    height: desktopSettings.borderless ? 116 : 168,
+    minWidth: 280,
+    minHeight: 100,
+    maxWidth: 640,
+    maxHeight: 320,
+    frame: false,
+    transparent: true,
+    alwaysOnTop: Boolean(desktopSettings.alwaysOnTop),
+    skipTaskbar: false,
+    resizable: true,
+    maximizable: false,
+    backgroundColor: '#00000000',
+    title: 'NEXUS MEDIA — Mini Player',
+    icon: iconPath,
+    show: false,
+    webPreferences: {
+      preload: PRELOAD_PATH,
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+
+  const clampedOpacity = Math.max(0.45, Math.min(1, Number(desktopSettings.opacity) || 0.96));
+  win.setOpacity(clampedOpacity);
+
+  win.once('ready-to-show', () => {
+    win.show();
+    win.webContents.send('nexus:playback-state', latestPlaybackState);
+    win.webContents.send('nexus:desktop-settings', desktopSettings);
+  });
+
+  win.on('closed', () => {
+    miniWindow = null;
+  });
+
+  void win.loadURL(`${appBaseUrl}/?mode=mini-player`);
+  miniWindow = win;
+  return win;
+}
+
+function toggleMiniPlayer() {
+  if (miniWindow && !miniWindow.isDestroyed() && miniWindow.isVisible()) {
+    miniWindow.hide();
+  } else if (miniWindow && !miniWindow.isDestroyed()) {
+    miniWindow.show();
+    miniWindow.focus();
+  } else {
+    createMiniPlayerWindow();
+  }
+}
+
+function focusMainWindow() {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createMainWindow();
+    return;
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+}
+
+function sendActionToMain(action, value) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('nexus:media-action', { action, value });
+  }
+}
+
+function refreshTrayMenu() {
+  if (!tray) return;
+  const trackLabel = latestPlaybackState.title
+    ? `${latestPlaybackState.isPlaying ? '▶ ' : '⏸ '}${latestPlaybackState.title.slice(0, 32)}`
+    : 'NEXUS MEDIA';
+  const menu = Menu.buildFromTemplate([
+    { label: trackLabel, enabled: false },
+    { type: 'separator' },
+    { label: latestPlaybackState.isPlaying ? 'Pausar' : 'Reproduzir', click: () => sendActionToMain('toggle') },
+    { label: 'Próxima faixa', click: () => sendActionToMain('next') },
+    { label: 'Faixa anterior', click: () => sendActionToMain('prev') },
+    { type: 'separator' },
+    { label: 'Mostrar / Ocultar Mini Player', click: () => toggleMiniPlayer() },
+    { label: 'Abrir NEXUS MEDIA', click: () => focusMainWindow() },
+    { type: 'separator' },
+    {
+      label: 'Sair',
+      click: () => {
+        isQuitting = true;
+        app.quit();
+      },
+    },
+  ]);
+  tray.setContextMenu(menu);
+}
+
+function setupTray() {
+  const iconPath = resolveIconPath();
+  if (!iconPath) return;
+  try {
+    const img = nativeImage.createFromPath(iconPath);
+    tray = new Tray(process.platform === 'darwin' ? img.resize({ width: 18, height: 18 }) : img);
+    tray.setToolTip('NEXUS MEDIA');
+    tray.on('double-click', () => focusMainWindow());
+    refreshTrayMenu();
+  } catch {
+    tray = null;
+  }
+}
+
+function registerShortcuts() {
+  try {
+    globalShortcut.unregisterAll();
+    const accel = desktopSettings.shortcut || 'CommandOrControl+Shift+M';
+    globalShortcut.register(accel, () => toggleMiniPlayer());
+  } catch {
+    // Ignore shortcut conflict with OS
+  }
+}
+
+function registerIpcHandlers() {
+  ipcMain.handle('nexus:get-version', () => app.getVersion());
+  ipcMain.handle('nexus:get-desktop-settings', () => desktopSettings);
+  ipcMain.handle('nexus:focus-main', () => {
+    focusMainWindow();
+    return true;
+  });
+  ipcMain.handle('nexus:mini-open', () => {
+    createMiniPlayerWindow();
+    return true;
+  });
+  ipcMain.handle('nexus:mini-close', () => {
+    if (miniWindow && !miniWindow.isDestroyed()) miniWindow.close();
+    return true;
+  });
+  ipcMain.handle('nexus:mini-toggle', () => {
+    toggleMiniPlayer();
+    return Boolean(miniWindow && !miniWindow.isDestroyed() && miniWindow.isVisible());
+  });
+  ipcMain.handle('nexus:mini-pin', (_evt, enabled) => {
+    desktopSettings.alwaysOnTop = Boolean(enabled);
+    if (miniWindow && !miniWindow.isDestroyed()) miniWindow.setAlwaysOnTop(desktopSettings.alwaysOnTop);
+    saveDesktopConfig();
+    broadcastDesktopSettings();
+    return desktopSettings.alwaysOnTop;
+  });
+  ipcMain.handle('nexus:mini-borderless', (_evt, borderless) => {
+    desktopSettings.borderless = Boolean(borderless);
+    if (miniWindow && !miniWindow.isDestroyed()) {
+      miniWindow.setSize(desktopSettings.borderless ? 320 : 380, desktopSettings.borderless ? 116 : 168);
+    }
+    saveDesktopConfig();
+    broadcastDesktopSettings();
+    return desktopSettings.borderless;
+  });
+  ipcMain.handle('nexus:mini-opacity', (_evt, opacity) => {
+    const val = Math.max(0.45, Math.min(1, Number(opacity) || 0.96));
+    desktopSettings.opacity = val;
+    if (miniWindow && !miniWindow.isDestroyed()) miniWindow.setOpacity(val);
+    saveDesktopConfig();
+    broadcastDesktopSettings();
+    return val;
+  });
+  ipcMain.handle('nexus:update-desktop-settings', (_evt, partial) => {
+    if (!partial || typeof partial !== 'object') return desktopSettings;
+    desktopSettings = { ...desktopSettings, ...partial };
+    if (miniWindow && !miniWindow.isDestroyed()) {
+      miniWindow.setAlwaysOnTop(Boolean(desktopSettings.alwaysOnTop));
+      miniWindow.setOpacity(Math.max(0.45, Math.min(1, Number(desktopSettings.opacity) || 0.96)));
+    }
+    saveDesktopConfig();
+    registerShortcuts();
+    broadcastDesktopSettings();
+    return desktopSettings;
+  });
+
+  ipcMain.on('nexus:playback-state', (_evt, state) => {
+    if (!state || typeof state !== 'object') return;
+    const wasPlaying = latestPlaybackState.isPlaying;
+    latestPlaybackState = { ...latestPlaybackState, ...state };
+    if (miniWindow && !miniWindow.isDestroyed()) {
+      miniWindow.webContents.send('nexus:playback-state', latestPlaybackState);
+    }
+    if (!wasPlaying && latestPlaybackState.isPlaying && desktopSettings.autoOpenMiniOnPlay) {
+      createMiniPlayerWindow();
+    }
+    refreshTrayMenu();
+  });
+
+  ipcMain.on('nexus:media-action', (_evt, payload) => {
+    if (!payload || !payload.action) return;
+    sendActionToMain(payload.action, payload.value);
+  });
+}
+
+function createMainWindow() {
+  Menu.setApplicationMenu(null);
+  const iconPath = resolveIconPath();
 
   const win = new BrowserWindow({
     width: 1280,
@@ -121,16 +385,37 @@ function createWindow(appUrl) {
     icon: iconPath,
     show: false,
     webPreferences: {
+      preload: PRELOAD_PATH,
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
     },
   });
 
-  win.once('ready-to-show', () => win.show());
+  win.once('ready-to-show', () => {
+    if (!desktopSettings.startMinimized) {
+      win.show();
+    } else if (!miniWindow) {
+      createMiniPlayerWindow();
+    }
+  });
+
+  win.on('close', (event) => {
+    if (!isQuitting && desktopSettings.keepAliveOnClose && tray) {
+      event.preventDefault();
+      win.hide();
+    }
+  });
+
+  win.on('closed', () => {
+    mainWindow = null;
+    if (miniWindow && !miniWindow.isDestroyed() && isQuitting) {
+      miniWindow.close();
+    }
+  });
 
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:\/\//i.test(url) && !url.startsWith(appUrl)) {
+    if (/^https?:\/\//i.test(url) && !url.startsWith(appBaseUrl)) {
       void shell.openExternal(url);
       return { action: 'deny' };
     }
@@ -138,13 +423,13 @@ function createWindow(appUrl) {
   });
 
   win.webContents.on('will-navigate', (event, url) => {
-    if (/^https?:\/\//i.test(url) && !url.startsWith(appUrl)) {
+    if (/^https?:\/\//i.test(url) && !url.startsWith(appBaseUrl)) {
       event.preventDefault();
       void shell.openExternal(url);
     }
   });
 
-  void win.loadURL(appUrl);
+  void win.loadURL(appBaseUrl);
   mainWindow = win;
 }
 
@@ -153,33 +438,34 @@ if (!gotLock) {
   app.quit();
 } else {
   app.on('second-instance', () => {
-    if (mainWindow) {
-      if (mainWindow.isMinimized()) mainWindow.restore();
-      mainWindow.focus();
-    }
+    focusMainWindow();
   });
 
   app.whenReady().then(async () => {
-    const appUrl = await startStaticServer();
-    createWindow(appUrl);
+    loadDesktopConfig();
+    appBaseUrl = await startStaticServer();
+    registerIpcHandlers();
+    createMainWindow();
+    setupTray();
+    registerShortcuts();
 
     app.on('activate', () => {
-      if (BrowserWindow.getAllWindows().length === 0) {
-        createWindow(appUrl);
-      }
+      focusMainWindow();
     });
   });
 
-  app.on('window-all-closed', () => {
-    if (process.platform !== 'darwin') {
-      app.quit();
-    }
-  });
-
   app.on('before-quit', () => {
+    isQuitting = true;
+    globalShortcut.unregisterAll();
     if (server) {
       server.close();
       server = null;
+    }
+  });
+
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin' && (!tray || isQuitting)) {
+      app.quit();
     }
   });
 }

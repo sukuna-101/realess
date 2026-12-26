@@ -5,6 +5,7 @@ import {
   Maximize2,
   Pause,
   Pencil,
+  PictureInPicture2,
   Play,
   Repeat,
   Repeat1,
@@ -25,11 +26,13 @@ import { QuickMetadataEditModal } from './QuickMetadataEditModal';
 interface BottomPlayerBarProps {
   onToggleQueue: () => void;
   onOpenSkinPicker?: () => void;
+  onOpenMiniPlayer?: () => void;
 }
 
 export const BottomPlayerBar: React.FC<BottomPlayerBarProps> = ({
   onToggleQueue,
   onOpenSkinPicker,
+  onOpenMiniPlayer,
 }) => {
   const {
     currentMedia,
@@ -287,6 +290,18 @@ export const BottomPlayerBar: React.FC<BottomPlayerBarProps> = ({
         >
           <Sliders className="w-4 h-4" />
         </button>
+        {onOpenMiniPlayer && (
+          <button
+            type="button"
+            aria-label="Abrir Mini Player flutuante"
+            title="Mini Player flutuante"
+            onClick={onOpenMiniPlayer}
+            className="p-2 rounded-lg border hover:opacity-85 cursor-pointer"
+            style={{ borderColor: 'var(--nm-border-subtle)', color: 'var(--nm-text-secondary)' }}
+          >
+            <PictureInPicture2 className="w-4 h-4" />
+          </button>
+        )}
         <button
           type="button"
           aria-label="Expandir reprodutor"

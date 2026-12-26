@@ -44,6 +44,8 @@ jobs:
           npx cap add android
           npx cap sync android
           node scripts/patch-android-native.mjs
+          echo "=== Verified Android Resources ==="
+          ls -la android/app/src/main/res/xml android/app/src/main/res/layout android/app/src/main/res/drawable
 
       - name: Build Universal APK (all Redmi / Android models, 32 & 64 bit)
         working-directory: android
