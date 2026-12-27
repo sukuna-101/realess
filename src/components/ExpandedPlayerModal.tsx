@@ -30,6 +30,7 @@ import { useNexus, usePlaybackTime } from '../context/NexusContext';
 import { MediaItem } from '../types/media';
 import { formatBytes, formatDuration } from '../utils/classifier';
 import { CoverPalette, extractCoverPalette } from '../utils/colorPalette';
+import { computeCenteredQueueWindow, formatQueueSourceLabel } from '../utils/queueManager';
 import { CircularProgressDial } from './CircularProgressDial';
 import { EqualizerPanel } from './EqualizerPanel';
 import { LyricsPanel } from './LyricsPanel';
@@ -54,6 +55,7 @@ export const ExpandedPlayerModal: React.FC<ExpandedPlayerModalProps> = ({ onOpen
     closeExpandedPlayer,
     currentMedia,
     queue,
+    queueSource,
     playlists,
     library,
     isPlaying,
@@ -1070,51 +1072,92 @@ export const ExpandedPlayerModal: React.FC<ExpandedPlayerModalProps> = ({ onOpen
           )}
         </div>
 
-        {/* Interactive Horizontal Queue Thumbnail Strip */}
-        {!focusMode && queue.length > 0 && (
-          <div className="w-full pt-2 border-t flex flex-col gap-1.5" style={{ borderColor: 'var(--nm-border-subtle)' }}>
-            <div className="flex items-center justify-between text-[11px]" style={{ color: 'var(--nm-text-secondary)' }}>
-              <span>Na fila ({queue.length})</span>
-              <button
-                type="button"
-                onClick={() => {
-                  closeExpandedPlayer();
-                  onOpenQueue();
-                }}
-                className="font-medium cursor-pointer"
-                style={{ color: accentBorder }}
-              >
-                Abrir fila completa
-              </button>
-            </div>
-            <div className="flex items-center gap-2 overflow-x-auto pb-1">
-              {queue.slice(0, 16).map((qItem) => {
-                const isActive = qItem.id === currentMedia?.id;
-                return (
+        {/* Interactive Horizontal Queue Thumbnail Strip — centered sliding window over the FULL queue */}
+        {!focusMode && queue.length > 0 && (() => {
+          const queueWindow = computeCenteredQueueWindow(queue, currentMedia?.id, 30);
+          const activeIndex = queueWindow.activeOffset >= 0 ? queueWindow.startIndex + queueWindow.activeOffset : -1;
+          return (
+            <div className="w-full pt-2 border-t flex flex-col gap-1.5" style={{ borderColor: 'var(--nm-border-subtle)' }}>
+              <div className="flex items-center justify-between gap-3 text-[11px]" style={{ color: 'var(--nm-text-secondary)' }}>
+                <span className="truncate tabular-nums">
+                  {formatQueueSourceLabel(queueSource, queue.length)}
+                  {activeIndex >= 0 ? ` · Faixa ${activeIndex + 1} de ${queue.length}` : ''}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    closeExpandedPlayer();
+                    onOpenQueue();
+                  }}
+                  className="shrink-0 font-medium cursor-pointer"
+                  style={{ color: accentBorder }}
+                >
+                  Ver todas ({queue.length})
+                </button>
+              </div>
+              <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                {queueWindow.hasBefore && (
                   <button
-                    key={qItem.id}
                     type="button"
-                    onClick={() => void playItem(qItem)}
-                    title={`${qItem.title} — ${qItem.artist}`}
-                    className="w-11 h-11 rounded-xl overflow-hidden shrink-0 border-2 transition-transform hover:scale-105 cursor-pointer"
+                    onClick={() => {
+                      closeExpandedPlayer();
+                      onOpenQueue();
+                    }}
+                    className="h-11 px-2.5 rounded-xl shrink-0 border text-[11px] font-semibold tabular-nums cursor-pointer"
                     style={{
-                      borderColor: isActive ? accentBorder : 'transparent',
-                      opacity: isActive ? 1 : 0.72,
+                      borderColor: 'var(--nm-border-subtle)',
+                      backgroundColor: 'var(--nm-surface-muted)',
+                      color: 'var(--nm-text-secondary)',
                     }}
                   >
-                    <MediaArtwork
-                      src={qItem.coverUrl}
-                      alt={qItem.title}
-                      kind={qItem.category}
-                      className="w-full h-full object-cover"
-                      iconSize={16}
-                    />
+                    ← +{queueWindow.startIndex}
                   </button>
-                );
-              })}
+                )}
+                {queueWindow.items.map((qItem) => {
+                  const isActive = qItem.id === currentMedia?.id;
+                  return (
+                    <button
+                      key={qItem.id}
+                      type="button"
+                      onClick={() => void playItem(qItem)}
+                      title={`${qItem.title} — ${qItem.artist}`}
+                      className="w-11 h-11 rounded-xl overflow-hidden shrink-0 border-2 transition-transform hover:scale-105 cursor-pointer"
+                      style={{
+                        borderColor: isActive ? accentBorder : 'transparent',
+                        opacity: isActive ? 1 : 0.72,
+                      }}
+                    >
+                      <MediaArtwork
+                        src={qItem.coverUrl}
+                        alt={qItem.title}
+                        kind={qItem.category}
+                        className="w-full h-full object-cover"
+                        iconSize={16}
+                      />
+                    </button>
+                  );
+                })}
+                {queueWindow.hasAfter && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      closeExpandedPlayer();
+                      onOpenQueue();
+                    }}
+                    className="h-11 px-2.5 rounded-xl shrink-0 border text-[11px] font-semibold tabular-nums cursor-pointer"
+                    style={{
+                      borderColor: 'var(--nm-border-subtle)',
+                      backgroundColor: 'var(--nm-surface-muted)',
+                      color: 'var(--nm-text-secondary)',
+                    }}
+                  >
+                    +{queueWindow.totalCount - queueWindow.endIndex} →
+                  </button>
+                )}
+              </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
       </div>
 
       {/* Fullscreen Cover Lightbox */}

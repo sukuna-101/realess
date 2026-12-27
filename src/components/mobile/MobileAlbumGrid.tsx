@@ -82,7 +82,12 @@ export const MobileAlbumGrid: React.FC<MobileAlbumGridProps> = ({
           </div>
         </div>
 
-        <MobileTrackList tracks={selectedAlbum.tracks} palette={palette} showImportButton={false} />
+        <MobileTrackList
+          tracks={selectedAlbum.tracks}
+          palette={palette}
+          showImportButton={false}
+          queueSource={{ kind: 'album', label: selectedAlbum.album }}
+        />
       </div>
     );
   }
@@ -186,7 +191,11 @@ export const MobileAlbumGrid: React.FC<MobileAlbumGridProps> = ({
                   <button
                     type="button"
                     aria-label={`Reproduzir álbum ${alb.album}`}
-                    onClick={() => void playItem(alb.tracks[0], alb.tracks)}
+                    onClick={() =>
+                      void playItem(alb.tracks[0], alb.tracks, undefined, {
+                        source: { kind: 'album', label: alb.album },
+                      })
+                    }
                     className="absolute bottom-2 right-2 w-8 h-8 rounded-full bg-black/65 text-white flex items-center justify-center backdrop-blur-xs cursor-pointer active:scale-95"
                   >
                     <Play className="w-3.5 h-3.5 ml-0.5" fill="currentColor" />

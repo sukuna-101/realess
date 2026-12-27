@@ -37,6 +37,7 @@ import { MediaItem } from '../../types/media';
 import { formatBytes, formatDuration } from '../../utils/classifier';
 import { CoverPalette, extractCoverPalette } from '../../utils/colorPalette';
 import { MobileSurfacePalette } from '../../utils/mobileMusicData';
+import { computeCenteredQueueWindow, formatQueueSourceLabel } from '../../utils/queueManager';
 import { EqualizerPanel } from '../EqualizerPanel';
 import { LyricsPanel } from '../LyricsPanel';
 import { QuickMetadataEditModal } from '../QuickMetadataEditModal';
@@ -62,6 +63,7 @@ export const MobileExpandedPlayer: React.FC<MobileExpandedPlayerProps> = ({
     closeExpandedPlayer,
     currentMedia,
     queue,
+    queueSource,
     playlists,
     library,
     isPlaying,
@@ -768,35 +770,85 @@ export const MobileExpandedPlayer: React.FC<MobileExpandedPlayerProps> = ({
               </button>
             </div>
 
-            {/* Bottom Horizontal Queue Thumbnail Strip (matching video 01:27) */}
-            {queue.length > 0 && (
-              <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pt-1 pb-0.5">
-                {queue.slice(0, 14).map((qItem) => {
-                  const active = qItem.id === currentMedia?.id;
-                  return (
+            {/* Bottom Horizontal Queue Thumbnail Strip — centered sliding window over the FULL queue */}
+            {queue.length > 0 && (() => {
+              const queueWindow = computeCenteredQueueWindow(queue, currentMedia?.id, 28);
+              const activeIndex = queueWindow.activeOffset >= 0 ? queueWindow.startIndex + queueWindow.activeOffset : -1;
+              return (
+                <div className="flex flex-col gap-1.5 pt-1 pb-0.5">
+                  <div className="flex items-center justify-between gap-2 text-[10.5px]" style={{ color: palette.textSecondary }}>
+                    <span className="truncate tabular-nums">
+                      {activeIndex >= 0 ? `${activeIndex + 1} / ${queue.length}` : `${queue.length}`} ·{' '}
+                      {formatQueueSourceLabel(queueSource, queue.length).replace(/ · \d+ faixas?$/, '')}
+                    </span>
                     <button
-                      key={qItem.id}
                       type="button"
-                      onClick={() => void playItem(qItem)}
-                      aria-label={`Tocar ${qItem.title}`}
-                      className="w-11 h-11 rounded-lg overflow-hidden shrink-0 border-2 cursor-pointer transition-transform active:scale-95"
-                      style={{
-                        borderColor: active ? dynamicAccent : 'rgba(255,255,255,0.12)',
-                        opacity: active ? 1 : 0.65,
-                      }}
+                      onClick={onOpenQueue}
+                      className="shrink-0 font-semibold cursor-pointer"
+                      style={{ color: dynamicAccent }}
                     >
-                      <MediaArtwork
-                        src={qItem.coverUrl}
-                        alt={qItem.title}
-                        kind="music"
-                        iconSize={16}
-                        className="w-full h-full object-cover"
-                      />
+                      Ver todas ({queue.length})
                     </button>
-                  );
-                })}
-              </div>
-            )}
+                  </div>
+                  <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
+                    {queueWindow.hasBefore && (
+                      <button
+                        type="button"
+                        onClick={onOpenQueue}
+                        aria-label={`Ver ${queueWindow.startIndex} faixas anteriores na fila`}
+                        className="h-11 px-2.5 rounded-lg shrink-0 border text-[10px] font-semibold tabular-nums cursor-pointer"
+                        style={{
+                          borderColor: 'rgba(255,255,255,0.16)',
+                          backgroundColor: 'rgba(0,0,0,0.28)',
+                          color: palette.textSecondary,
+                        }}
+                      >
+                        ← +{queueWindow.startIndex}
+                      </button>
+                    )}
+                    {queueWindow.items.map((qItem) => {
+                      const active = qItem.id === currentMedia?.id;
+                      return (
+                        <button
+                          key={qItem.id}
+                          type="button"
+                          onClick={() => void playItem(qItem)}
+                          aria-label={`Tocar ${qItem.title}`}
+                          className="w-11 h-11 rounded-lg overflow-hidden shrink-0 border-2 cursor-pointer transition-transform active:scale-95"
+                          style={{
+                            borderColor: active ? dynamicAccent : 'rgba(255,255,255,0.12)',
+                            opacity: active ? 1 : 0.65,
+                          }}
+                        >
+                          <MediaArtwork
+                            src={qItem.coverUrl}
+                            alt={qItem.title}
+                            kind="music"
+                            iconSize={16}
+                            className="w-full h-full object-cover"
+                          />
+                        </button>
+                      );
+                    })}
+                    {queueWindow.hasAfter && (
+                      <button
+                        type="button"
+                        onClick={onOpenQueue}
+                        aria-label={`Ver mais ${queueWindow.totalCount - queueWindow.endIndex} faixas na fila`}
+                        className="h-11 px-2.5 rounded-lg shrink-0 border text-[10px] font-semibold tabular-nums cursor-pointer"
+                        style={{
+                          borderColor: 'rgba(255,255,255,0.16)',
+                          backgroundColor: 'rgba(0,0,0,0.28)',
+                          color: palette.textSecondary,
+                        }}
+                      >
+                        +{queueWindow.totalCount - queueWindow.endIndex} →
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         ) : (
           /* Tab 2: Synced Lyrics Stage */

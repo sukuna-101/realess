@@ -362,7 +362,9 @@ export const MobilePlaylistGrid: React.FC<MobilePlaylistGridProps> = ({
                   type="button"
                   onClick={() => {
                     const shuffled = [...plTracks].sort(() => Math.random() - 0.5);
-                    void playItem(shuffled[0], shuffled);
+                    void playItem(shuffled[0], shuffled, undefined, {
+                      source: { kind: 'playlist', id: selectedPlaylist.id, label: selectedPlaylist.name },
+                    });
                   }}
                   className="min-h-[44px] rounded-full px-4 flex items-center justify-center gap-2 text-xs font-semibold cursor-pointer"
                   style={{ backgroundColor: palette.surfaceElevated, color: palette.text }}
@@ -372,7 +374,11 @@ export const MobilePlaylistGrid: React.FC<MobilePlaylistGridProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => void playItem(plTracks[0], plTracks)}
+                  onClick={() =>
+                    void playItem(plTracks[0], plTracks, undefined, {
+                      source: { kind: 'playlist', id: selectedPlaylist.id, label: selectedPlaylist.name },
+                    })
+                  }
                   className="min-h-[44px] rounded-full px-4 flex items-center justify-center gap-2 text-xs font-semibold cursor-pointer"
                   style={{ backgroundColor: palette.primaryButtonBg, color: palette.primaryButtonText }}
                 >
@@ -391,6 +397,7 @@ export const MobilePlaylistGrid: React.FC<MobilePlaylistGridProps> = ({
           showImportButton={false}
           showPlayAllRow={false}
           playlistContextId={isSmart ? undefined : selectedPlaylist.id}
+          queueSource={{ kind: 'playlist', id: selectedPlaylist.id, label: selectedPlaylist.name }}
           onRemoveFromPlaylist={isSmart ? undefined : (mediaId) => void removeTrackFromPlaylist(selectedPlaylist.id, mediaId)}
           onReorderPlaylist={isSmart ? undefined : (from, to) => void reorderPlaylistTracks(selectedPlaylist.id, from, to)}
           emptyLabel={

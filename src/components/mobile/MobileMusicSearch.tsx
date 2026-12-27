@@ -187,7 +187,9 @@ export const MobileMusicSearch: React.FC<MobileMusicSearchProps> = ({
                       type="button"
                       onClick={() => {
                         if (searchQuery.trim()) recordSearchQuery(searchQuery);
-                        void playItem(track, results.tracks);
+                        void playItem(track, results.tracks, undefined, {
+                          source: { kind: 'search', label: 'Busca' },
+                        });
                       }}
                       className="w-full min-h-[56px] px-1 py-1.5 rounded-xl flex items-center justify-between gap-3 text-left cursor-pointer"
                     >

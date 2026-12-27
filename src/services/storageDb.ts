@@ -624,6 +624,7 @@ export const storageDb = {
   getPlaybackState(): {
     currentId?: string;
     queueIds?: string[];
+    queueSource?: { kind: 'playlist' | 'album' | 'library' | 'search' | 'artist' | 'custom'; id?: string; label?: string };
     positionSec?: number;
     volume?: number;
     shuffle?: boolean;
@@ -640,6 +641,7 @@ export const storageDb = {
   savePlaybackState(state: {
     currentId?: string;
     queueIds: string[];
+    queueSource?: { kind: 'playlist' | 'album' | 'library' | 'search' | 'artist' | 'custom'; id?: string; label?: string };
     positionSec: number;
     volume: number;
     shuffle?: boolean;

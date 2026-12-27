@@ -3,14 +3,29 @@
     android:id="@+id/nexus_widget_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/nexus_widget_circular_bg"
-    android:padding="6dp">
+    android:background="@drawable/nexus_widget_circular_bg">
+
+    <ImageView
+        android:id="@+id/nexus_widget_backdrop"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:alpha="0.55"
+        android:contentDescription=""
+        android:scaleType="centerCrop"
+        android:visibility="gone" />
+
+    <ImageView
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@drawable/nexus_widget_scrim"
+        android:contentDescription="" />
 
     <ProgressBar
         android:id="@+id/nexus_widget_progress"
         style="?android:attr/progressBarStyleHorizontal"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
+        android:layout_margin="6dp"
         android:indeterminate="false"
         android:max="100"
         android:progress="0"
@@ -21,7 +36,7 @@
         android:layout_height="match_parent"
         android:gravity="center"
         android:orientation="vertical"
-        android:padding="12dp">
+        android:padding="14dp">
 
         <ImageView
             android:id="@+id/nexus_widget_cover"
@@ -52,7 +67,7 @@
             android:gravity="center"
             android:maxLines="1"
             android:text="Toque para ouvir"
-            android:textColor="#A1A1AA"
+            android:textColor="#C9C5D1"
             android:textSize="9sp" />
 
         <LinearLayout

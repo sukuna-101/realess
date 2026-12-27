@@ -47,6 +47,8 @@ abstract class BaseNexusWidgetProvider(
         val artistId = context.resources.getIdentifier("nexus_widget_artist", "id", pkg)
         val albumId = context.resources.getIdentifier("nexus_widget_album", "id", pkg)
         val coverId = context.resources.getIdentifier("nexus_widget_cover", "id", pkg)
+        val backdropId = context.resources.getIdentifier("nexus_widget_backdrop", "id", pkg)
+        val tintId = context.resources.getIdentifier("nexus_widget_tint", "id", pkg)
         val playId = context.resources.getIdentifier("nexus_widget_status", "id", pkg)
         val prevId = context.resources.getIdentifier("nexus_widget_prev", "id", pkg)
         val nextId = context.resources.getIdentifier("nexus_widget_next", "id", pkg)
@@ -69,6 +71,7 @@ abstract class BaseNexusWidgetProvider(
         }
 
         val coverBmp = NexusPlaybackPlugin.cachedCoverBitmap
+        val blurredBgBmp = NexusPlaybackPlugin.cachedBlurredBgBitmap
 
         for (widgetId in appWidgetIds) {
             val views = RemoteViews(pkg, layoutId)
@@ -84,6 +87,14 @@ abstract class BaseNexusWidgetProvider(
             }
             if (coverId != 0 && coverBmp != null) {
                 views.setImageViewBitmap(coverId, coverBmp)
+            }
+            if (backdropId != 0) {
+                if (blurredBgBmp != null) {
+                    views.setImageViewBitmap(backdropId, blurredBgBmp)
+                    views.setViewVisibility(backdropId, View.VISIBLE)
+                } else {
+                    views.setViewVisibility(backdropId, View.GONE)
+                }
             }
             if (playId != 0) {
                 views.setTextViewText(playId, if (isPlaying) "⏸" else "▶")
@@ -122,7 +133,11 @@ abstract class BaseNexusWidgetProvider(
                 val accentColor = parseColorWithAlpha(accentHex, 255, Color.parseColor("#B00020"))
                 val textColor = parseColorWithAlpha(textHex, 255, Color.WHITE)
 
-                if (rootId != 0) views.setInt(rootId, "setBackgroundColor", bgColor)
+                if (tintId != 0) {
+                    views.setInt(tintId, "setBackgroundColor", bgColor)
+                } else if (rootId != 0) {
+                    views.setInt(rootId, "setBackgroundColor", bgColor)
+                }
                 if (titleId != 0) views.setTextColor(titleId, textColor)
                 if (playId != 0) views.setInt(playId, "setBackgroundColor", accentColor)
                 if (albumId != 0) views.setViewVisibility(albumId, if (showAlbum && album.isNotBlank()) View.VISIBLE else View.GONE)

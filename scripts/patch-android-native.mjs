@@ -61,20 +61,20 @@ fs.mkdirSync(valuesDir, { recursive: true });
 
 // Safety fallback so AAPT2 never fails on missing nexus_player_widget_info.xml
 const requiredWidgetInfo = [
-  ['nexus_player_widget_info.xml', 'widget_nexus_player', '250dp', '68dp'],
-  ['nexus_widget_compact_info.xml', 'widget_nexus_compact', '220dp', '56dp'],
-  ['nexus_widget_expanded_info.xml', 'widget_nexus_expanded', '280dp', '130dp'],
-  ['nexus_widget_minimal_info.xml', 'widget_nexus_minimal', '146dp', '48dp'],
-  ['nexus_widget_dark_romance_info.xml', 'widget_nexus_dark_romance', '250dp', '110dp'],
-  ['nexus_widget_custom_info.xml', 'widget_nexus_custom', '250dp', '76dp'],
-  ['nexus_widget_circular_info.xml', 'widget_nexus_circular', '120dp', '120dp'],
+  ['nexus_player_widget_info.xml', 'widget_nexus_player', '250dp', '68dp', '4', '1', 'widget_horizontal_label'],
+  ['nexus_widget_compact_info.xml', 'widget_nexus_compact', '220dp', '56dp', '4', '1', 'widget_compact_label'],
+  ['nexus_widget_expanded_info.xml', 'widget_nexus_expanded', '280dp', '130dp', '4', '2', 'widget_expanded_label'],
+  ['nexus_widget_minimal_info.xml', 'widget_nexus_minimal', '146dp', '48dp', '3', '1', 'widget_minimal_label'],
+  ['nexus_widget_dark_romance_info.xml', 'widget_nexus_dark_romance', '250dp', '110dp', '4', '2', 'widget_dark_romance_label'],
+  ['nexus_widget_custom_info.xml', 'widget_nexus_custom', '250dp', '76dp', '4', '2', 'widget_custom_label'],
+  ['nexus_widget_circular_info.xml', 'widget_nexus_circular', '120dp', '120dp', '2', '2', 'widget_circular_label'],
 ];
-for (const [xmlFile, layoutName, minW, minH] of requiredWidgetInfo) {
+for (const [xmlFile, layoutName, minW, minH, cellW, cellH, labelKey] of requiredWidgetInfo) {
   const xmlPath = path.join(xmlDir, xmlFile);
   if (!fs.existsSync(xmlPath)) {
     fs.writeFileSync(
       xmlPath,
-      `<?xml version="1.0" encoding="utf-8"?>\n<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"\n    android:initialLayout="@layout/${layoutName}"\n    android:minWidth="${minW}"\n    android:minHeight="${minH}"\n    android:resizeMode="horizontal|vertical"\n    android:updatePeriodMillis="0"\n    android:widgetCategory="home_screen" />\n`,
+      `<?xml version="1.0" encoding="utf-8"?>\n<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"\n    android:description="@string/${labelKey}"\n    android:initialLayout="@layout/${layoutName}"\n    android:previewLayout="@layout/${layoutName}"\n    android:minWidth="${minW}"\n    android:minHeight="${minH}"\n    android:targetCellWidth="${cellW}"\n    android:targetCellHeight="${cellH}"\n    android:resizeMode="horizontal|vertical"\n    android:updatePeriodMillis="0"\n    android:widgetCategory="home_screen" />\n`,
       'utf8'
     );
     console.warn(`Generated fallback widget info XML: ${xmlFile}`);

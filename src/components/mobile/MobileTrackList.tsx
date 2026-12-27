@@ -28,6 +28,7 @@ import { useNexus } from '../../context/NexusContext';
 import { MediaItem } from '../../types/media';
 import { formatDuration } from '../../utils/classifier';
 import { MobileSurfacePalette, MobileTrackSort, sortMusicTracks } from '../../utils/mobileMusicData';
+import { QueueSource } from '../../utils/queueManager';
 
 interface MobileTrackListProps {
   tracks: MediaItem[];
@@ -36,6 +37,7 @@ interface MobileTrackListProps {
   showImportButton?: boolean;
   showPlayAllRow?: boolean;
   playlistContextId?: string;
+  queueSource?: QueueSource;
   onRemoveFromPlaylist?: (mediaId: string) => void;
   onReorderPlaylist?: (fromIdx: number, toIdx: number) => void;
   emptyTitle?: string;
@@ -57,6 +59,7 @@ export const MobileTrackList: React.FC<MobileTrackListProps> = ({
   showImportButton = true,
   showPlayAllRow = true,
   playlistContextId,
+  queueSource,
   onRemoveFromPlaylist,
   onReorderPlaylist,
   emptyTitle = 'Sua biblioteca começa aqui',
@@ -137,13 +140,22 @@ export const MobileTrackList: React.FC<MobileTrackListProps> = ({
     return sortMusicTracks(tracks, sortBy);
   }, [playlistContextId, sortBy, tracks]);
 
+  const effectiveSource: QueueSource = useMemo(
+    () =>
+      queueSource ??
+      (playlistContextId
+        ? { kind: 'playlist', id: playlistContextId }
+        : { kind: 'library', label: 'Biblioteca completa' }),
+    [playlistContextId, queueSource]
+  );
+
   const handlePlayAll = (shuffled: boolean) => {
     if (displayedTracks.length === 0) return;
     if (shuffled) {
       const list = [...displayedTracks].sort(() => Math.random() - 0.5);
-      void playItem(list[0], list);
+      void playItem(list[0], list, undefined, { source: effectiveSource });
     } else {
-      void playItem(displayedTracks[0], displayedTracks);
+      void playItem(displayedTracks[0], displayedTracks, undefined, { source: effectiveSource });
     }
   };
 
@@ -328,7 +340,7 @@ export const MobileTrackList: React.FC<MobileTrackListProps> = ({
                     if (multiSelect) {
                       toggleSelectId(item.id);
                     } else {
-                      void playItem(item, displayedTracks);
+                      void playItem(item, displayedTracks, undefined, { source: effectiveSource });
                     }
                   }}
                   className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer active:opacity-80"
@@ -587,7 +599,7 @@ export const MobileTrackList: React.FC<MobileTrackListProps> = ({
             <button
               type="button"
               onClick={() => {
-                void playItem(menuTrack, displayedTracks);
+                void playItem(menuTrack, displayedTracks, undefined, { source: effectiveSource });
                 setMenuTrack(null);
               }}
               className="w-full min-h-[46px] px-3 rounded-xl flex items-center gap-3 text-sm cursor-pointer"

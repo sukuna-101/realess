@@ -2,12 +2,23 @@ name: Build NEXUS MEDIA iOS IPA (Unsigned)
 
 on:
   workflow_dispatch:
+    inputs:
+      macos_runner:
+        description: 'Runner macOS (troque se houver fila ou erro de capacidade)'
+        required: false
+        default: 'macos-15'
+        type: choice
+        options:
+          - macos-15
+          - macos-14
+          - macos-15-intel
+          - macos-latest
   push:
     branches: [ main, master ]
 
 jobs:
   build-ios:
-    runs-on: macos-latest
+    runs-on: ${{ inputs.macos_runner || 'macos-15' }}
     timeout-minutes: 30
 
     steps:

@@ -12,6 +12,11 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Shader
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -93,6 +98,12 @@ class NexusPlaybackPlugin : Plugin() {
 
         @Volatile
         var cachedCoverBitmap: Bitmap? = null
+
+        @Volatile
+        var cachedBlurredBgBitmap: Bitmap? = null
+
+        @Volatile
+        var cachedAccentColor: Int = Color.parseColor("#8B5CF6")
 
         @Volatile
         private var lastWidgetRefreshAt: Long = 0L
@@ -392,6 +403,8 @@ class NexusPlaybackForegroundService : Service() {
                 lastArtwork = null
                 NexusPlaybackPlugin.cachedCoverUrl = null
                 NexusPlaybackPlugin.cachedCoverBitmap = null
+                NexusPlaybackPlugin.cachedBlurredBgBitmap = null
+                NexusPlaybackPlugin.cachedAccentColor = Color.parseColor("#8B5CF6")
             } else {
                 lastArtwork = NexusPlaybackPlugin.cachedCoverBitmap
             }
@@ -436,8 +449,12 @@ class NexusPlaybackForegroundService : Service() {
         artExecutor.execute {
             val bitmap = decodeArtworkSafely(rawUrl)
             if (bitmap != null && !isDestroyedService) {
+                val accent = extractDominantColor(bitmap)
+                val blurredBg = createBlurredCardBackground(bitmap, accent)
                 NexusPlaybackPlugin.cachedCoverUrl = rawUrl
                 NexusPlaybackPlugin.cachedCoverBitmap = bitmap
+                NexusPlaybackPlugin.cachedAccentColor = accent
+                NexusPlaybackPlugin.cachedBlurredBgBitmap = blurredBg
                 lastArtwork = bitmap
                 mainHandler.post {
                     if (!isDestroyedService) {
@@ -447,6 +464,70 @@ class NexusPlaybackForegroundService : Service() {
                     }
                 }
             }
+        }
+    }
+
+    /**
+     * Samples a tiny 12x12 grid from the artwork and prefers rich, mid-luminance hues
+     * so Lock Screen notifications and widgets match the active track palette.
+     */
+    private fun extractDominantColor(source: Bitmap): Int {
+        val fallback = Color.parseColor("#8B5CF6")
+        return try {
+            val tiny = Bitmap.createScaledBitmap(source, 12, 12, true)
+            val hsv = FloatArray(3)
+            var bestScore = -1f
+            var bestColor = fallback
+            for (y in 0 until tiny.height) {
+                for (x in 0 until tiny.width) {
+                    val px = tiny.getPixel(x, y)
+                    Color.colorToHSV(px, hsv)
+                    val sat = hsv[1]
+                    val value = hsv[2]
+                    if (value < 0.14f || value > 0.96f) continue
+                    val score = sat * 1.6f + (1f - kotlin.math.abs(value - 0.55f))
+                    if (score > bestScore) {
+                        bestScore = score
+                        bestColor = px
+                    }
+                }
+            }
+            if (tiny !== source) tiny.recycle()
+            Color.rgb(Color.red(bestColor), Color.green(bestColor), Color.blue(bestColor))
+        } catch (_: Throwable) {
+            fallback
+        }
+    }
+
+    /**
+     * Generates a soft blurred ambient backdrop using bilinear downscale->upscale
+     * with a dark accent-tinted scrim. Fast (<1ms), zero RenderScript deprecation,
+     * and memory-safe for older Android/Redmi devices.
+     */
+    private fun createBlurredCardBackground(source: Bitmap, accentColor: Int): Bitmap? {
+        return try {
+            val mini = Bitmap.createScaledBitmap(source, 28, 16, true)
+            val soft = Bitmap.createScaledBitmap(mini, 320, 180, true)
+            if (mini !== source) mini.recycle()
+
+            val out = Bitmap.createBitmap(soft.width, soft.height, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(out)
+            canvas.drawBitmap(soft, 0f, 0f, Paint(Paint.FILTER_BITMAP_FLAG))
+            soft.recycle()
+
+            val tintTop = Color.argb(128, Color.red(accentColor) / 3, Color.green(accentColor) / 3, Color.blue(accentColor) / 3)
+            val tintBottom = Color.argb(185, 8, 7, 13)
+            val scrimPaint = Paint().apply {
+                shader = LinearGradient(
+                    0f, 0f, 0f, out.height.toFloat(),
+                    tintTop, tintBottom,
+                    Shader.TileMode.CLAMP
+                )
+            }
+            canvas.drawRect(0f, 0f, out.width.toFloat(), out.height.toFloat(), scrimPaint)
+            out
+        } catch (_: Throwable) {
+            null
         }
     }
 
@@ -637,6 +718,8 @@ class NexusPlaybackForegroundService : Service() {
                 }
             )
             .setSubText("NEXUS MEDIA")
+            .setColor(NexusPlaybackPlugin.cachedAccentColor)
+            .setColorized(true)
             .setContentIntent(contentIntent)
             .setOngoing(lastIsPlaying)
             .setOnlyAlertOnce(true)

@@ -838,7 +838,11 @@ const StandardLibraryViews: React.FC<{ section: NavSection }> = ({ section }) =>
                       <>
                         <button
                           type="button"
-                          onClick={() => void playItem(plTracks[0], plTracks)}
+                          onClick={() =>
+                            void playItem(plTracks[0], plTracks, undefined, {
+                              source: { kind: 'playlist', id: activePl.id, label: activePl.name },
+                            })
+                          }
                           className="px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1 cursor-pointer"
                           style={{ backgroundColor: 'var(--nm-accent)', color: 'var(--nm-accent-btn-text)' }}
                         >
@@ -850,7 +854,9 @@ const StandardLibraryViews: React.FC<{ section: NavSection }> = ({ section }) =>
                           aria-label="Reproduzir em ordem aleatória"
                           onClick={() => {
                             const shuffled = [...plTracks].sort(() => Math.random() - 0.5);
-                            void playItem(shuffled[0], shuffled);
+                            void playItem(shuffled[0], shuffled, undefined, {
+                              source: { kind: 'playlist', id: activePl.id, label: activePl.name },
+                            });
                           }}
                           className="px-2.5 py-1.5 rounded-lg border text-xs flex items-center gap-1 cursor-pointer"
                           style={{ borderColor: 'var(--nm-border)', color: 'var(--nm-text)' }}
@@ -935,7 +941,11 @@ const StandardLibraryViews: React.FC<{ section: NavSection }> = ({ section }) =>
                       <div key={tr.id} className="py-2 flex items-center justify-between gap-2 text-xs">
                         <button
                           type="button"
-                          onClick={() => void playItem(tr, plTracks)}
+                          onClick={() =>
+                            void playItem(tr, plTracks, undefined, {
+                              source: { kind: 'playlist', id: activePl.id, label: activePl.name },
+                            })
+                          }
                           className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
                         >
                           <span className="font-mono-tabular w-5 text-[11px]" style={{ color: 'var(--nm-text-secondary)' }}>

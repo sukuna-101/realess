@@ -26,6 +26,7 @@ import { probeAndHashViaWorker, probeMediaMetadata } from '../services/mediaProb
 import { computeSha256, NexusBackupBundle, storageDb } from '../services/storageDb';
 import { subscribeNativeMediaActions, syncNativePlaybackAndWidgets } from '../services/nativeBridge';
 import { buildShuffledOrder, getNextShuffledTrackId } from '../utils/vault';
+import { dedupeQueueIds, QueueSource, syncQueueWithPlaylistMutation } from '../utils/queueManager';
 import { createSeedMediaItems, createSeedPlaylists } from '../data/seedLibrary';
 import {
   ActivityEntry,
@@ -235,6 +236,7 @@ interface NexusContextValue {
   toggleAbLoop: () => void;
   currentMedia: MediaItem | null;
   queue: MediaItem[];
+  queueSource: QueueSource | null;
   isPlaying: boolean;
   volume: number;
   muted: boolean;
@@ -247,7 +249,7 @@ interface NexusContextValue {
     item: MediaItem,
     customQueue?: MediaItem[],
     useCrossfade?: boolean,
-    options?: { startPositionSec?: number; startVolumeZero?: boolean }
+    options?: { startPositionSec?: number; startVolumeZero?: boolean; source?: QueueSource }
   ) => Promise<void>;
   triggerWakeFadeIn: (item: MediaItem, fadeSec?: number) => Promise<void>;
   togglePlay: () => Promise<void>;
@@ -422,6 +424,7 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const [currentMediaId, setCurrentMediaId] = useState<string | null>(null);
   const [queueIds, setQueueIds] = useState<string[]>([]);
+  const [queueSource, setQueueSource] = useState<QueueSource | null>(() => storageDb.getPlaybackState().queueSource ?? null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -482,6 +485,8 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   confirmStateRef.current = confirmState;
   const queueIdsRef = useRef<string[]>(queueIds);
   queueIdsRef.current = queueIds;
+  const queueSourceRef = useRef<QueueSource | null>(queueSource);
+  queueSourceRef.current = queueSource;
   const currentMediaIdRef = useRef<string | null>(currentMediaId);
   currentMediaIdRef.current = currentMediaId;
   const shuffleRef = useRef(shuffle);
@@ -773,11 +778,17 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setLibraryLoading(false);
 
         const musicItems = items.filter((i) => i.category === 'music' && !i.hidden);
+        const libraryIdSet = new Set(items.map((m) => m.id));
         const initialQueue =
           initialQueueIds.length > 0
-            ? initialQueueIds.filter((id) => items.some((m) => m.id === id))
+            ? dedupeQueueIds(initialQueueIds.filter((id) => libraryIdSet.has(id)))
             : musicItems.map((m) => m.id);
         setQueueIds(initialQueue);
+        if (savedPlayback.queueSource) {
+          setQueueSource(savedPlayback.queueSource);
+        } else if (initialQueueIds.length === 0) {
+          setQueueSource({ kind: 'library', label: 'Biblioteca completa' });
+        }
 
         const initialTrack =
           (initialCurrentId ? items.find((i) => i.id === initialCurrentId) : undefined) ??
@@ -893,13 +904,16 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [library, currentMediaId]
   );
 
-  const queue = useMemo(
-    () =>
-      queueIds
-        .map((id) => library.find((m) => m.id === id))
-        .filter((m): m is MediaItem => Boolean(m)),
-    [queueIds, library]
-  );
+  const queue = useMemo(() => {
+    const byId = new Map<string, MediaItem>();
+    for (const m of library) byId.set(m.id, m);
+    const resolved: MediaItem[] = [];
+    for (const id of queueIds) {
+      const found = byId.get(id);
+      if (found) resolved.push(found);
+    }
+    return resolved;
+  }, [queueIds, library]);
 
   const recordPlayHistory = useCallback(async (item: MediaItem) => {
     const updatedItem: MediaItem = {
@@ -931,7 +945,7 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       item: MediaItem,
       customQueue?: MediaItem[],
       useCrossfade = false,
-      options?: { startPositionSec?: number; startVolumeZero?: boolean }
+      options?: { startPositionSec?: number; startVolumeZero?: boolean; source?: QueueSource }
     ) => {
       if (item.category === 'video') {
         audioEngine.pause();
@@ -947,9 +961,17 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
 
       if (customQueue) {
-        setQueueIds(customQueue.map((q) => q.id));
-      } else if (!queueIdsRef.current.includes(item.id)) {
-        setQueueIds((prev) => [item.id, ...prev]);
+        setQueueIds(dedupeQueueIds(customQueue.map((q) => q.id)));
+        if (options?.source) {
+          setQueueSource(options.source);
+        } else {
+          setQueueSource({ kind: 'custom', label: 'Seleção atual' });
+        }
+      } else {
+        if (options?.source) setQueueSource(options.source);
+        if (!queueIdsRef.current.includes(item.id)) {
+          setQueueIds((prev) => [item.id, ...prev]);
+        }
       }
 
       crossfadeTriggeredForTrackRef.current = null;
@@ -1342,6 +1364,7 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           storageDb.savePlaybackState({
             currentId: currentMediaIdRef.current ?? undefined,
             queueIds: queueIdsRef.current,
+            queueSource: queueSourceRef.current ?? undefined,
             positionSec: t,
             volume: volumeRef.current,
             shuffle: shuffleRef.current,
@@ -4093,8 +4116,11 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const deletePlaylist = useCallback(
     async (id: string) => {
       setPlaylists((prev) => prev.filter((p) => p.id !== id));
+      if (queueSourceRef.current?.kind === 'playlist' && queueSourceRef.current.id === id) {
+        setQueueSource({ kind: 'custom', label: 'Sessão preservada' });
+      }
       await storageDb.deletePlaylist(id);
-      pushToast('Playlist excluída.', 'info');
+      pushToast('Playlist excluída. Fila atual preservada.', 'info');
     },
     [pushToast]
   );
@@ -4112,6 +4138,17 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         })
       );
       if (updatedTarget) {
+        if (queueSourceRef.current?.kind === 'playlist' && queueSourceRef.current.id === playlistId) {
+          setQueueIds((prev) =>
+            syncQueueWithPlaylistMutation({
+              queueIds: prev,
+              currentId: currentMediaIdRef.current,
+              updatedPlaylistTrackIds: updatedTarget!.trackIds,
+              shuffle: shuffleRef.current,
+              mutation: 'add',
+            })
+          );
+        }
         await storageDb.savePlaylist(updatedTarget);
         pushToast(`Adicionado à playlist "${updatedTarget.name}".`, 'success');
       }
@@ -4134,6 +4171,17 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         })
       );
       if (updatedTarget) {
+        if (queueSourceRef.current?.kind === 'playlist' && queueSourceRef.current.id === playlistId) {
+          setQueueIds((prev) =>
+            syncQueueWithPlaylistMutation({
+              queueIds: prev,
+              currentId: currentMediaIdRef.current,
+              updatedPlaylistTrackIds: updatedTarget!.trackIds,
+              shuffle: shuffleRef.current,
+              mutation: 'add',
+            })
+          );
+        }
         await storageDb.savePlaylist(updatedTarget);
         pushToast(`${mediaIds.length} música(s) adicionada(s) à playlist "${updatedTarget.name}".`, 'success');
       }
@@ -4152,7 +4200,20 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         return p;
       })
     );
-    if (updatedTarget) await storageDb.savePlaylist(updatedTarget);
+    if (updatedTarget) {
+      if (queueSourceRef.current?.kind === 'playlist' && queueSourceRef.current.id === playlistId) {
+        setQueueIds((prev) =>
+          syncQueueWithPlaylistMutation({
+            queueIds: prev,
+            currentId: currentMediaIdRef.current,
+            updatedPlaylistTrackIds: updatedTarget!.trackIds,
+            shuffle: shuffleRef.current,
+            mutation: 'remove',
+          })
+        );
+      }
+      await storageDb.savePlaylist(updatedTarget);
+    }
   }, []);
 
   const reorderPlaylistTracks = useCallback(async (playlistId: string, fromIdx: number, toIdx: number) => {
@@ -4170,7 +4231,20 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         return p;
       })
     );
-    if (updatedTarget) await storageDb.savePlaylist(updatedTarget);
+    if (updatedTarget) {
+      if (queueSourceRef.current?.kind === 'playlist' && queueSourceRef.current.id === playlistId) {
+        setQueueIds((prev) =>
+          syncQueueWithPlaylistMutation({
+            queueIds: prev,
+            currentId: currentMediaIdRef.current,
+            updatedPlaylistTrackIds: updatedTarget!.trackIds,
+            shuffle: shuffleRef.current,
+            mutation: 'reorder',
+          })
+        );
+      }
+      await storageDb.savePlaylist(updatedTarget);
+    }
   }, []);
 
   const importM3UPlaylist = useCallback(
@@ -4371,6 +4445,7 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       toggleAbLoop,
       currentMedia,
       queue,
+      queueSource,
       isPlaying,
       volume,
       muted,
@@ -4557,6 +4632,7 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       toggleAbLoop,
       currentMedia,
       queue,
+      queueSource,
       isPlaying,
       volume,
       muted,

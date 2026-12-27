@@ -2,12 +2,14 @@ import WidgetKit
 import SwiftUI
 
 /**
- * NEXUS MEDIA Master 2.0 — WidgetKit Extension Template (iOS 16+)
- * Reads live track metadata from the shared App Group configured in Xcode:
+ * NEXUS MEDIA — WidgetKit Extension Template (iOS 16+)
+ * Reads live metadata & dominant artwork accent color from shared App Group:
  *   group.app.nexusmedia.local
  *
- * NOTE: Adding a Widget Extension target requires Apple Developer signing & App Groups
- * configured in Xcode (Signing & Capabilities). Unsigned CI IPAs only compile the main App target.
+ * NOTE: WidgetKit timelines are controlled by iOS battery budgets and do NOT support
+ * continuous 60fps real-time progress animation. Real-time lock screen controls are
+ * handled by MPNowPlayingInfoCenter & MPRemoteCommandCenter inside NexusPlaybackPlugin.swift.
+ * Compiling a Widget Extension target requires Apple Developer signing & App Groups in Xcode.
  */
 struct NexusWidgetEntry: TimelineEntry {
     let date: Date
@@ -15,7 +17,24 @@ struct NexusWidgetEntry: TimelineEntry {
     let artist: String
     let album: String
     let isPlaying: Bool
+    let isFavorite: Bool
     let progress: Double
+    let accentHex: String
+}
+
+private extension Color {
+    init(nexusHex: String) {
+        let cleaned = nexusHex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
+        var int: UInt64 = 0
+        Scanner(string: cleaned).scanHexInt64(&int)
+        let r, g, b: UInt64
+        if cleaned.count == 6 {
+            (r, g, b) = ((int >> 16) & 0xFF, (int >> 8) & 0xFF, int & 0xFF)
+        } else {
+            (r, g, b) = (139, 92, 246)
+        }
+        self.init(.sRGB, red: Double(r) / 255.0, green: Double(g) / 255.0, blue: Double(b) / 255.0, opacity: 1.0)
+    }
 }
 
 struct NexusWidgetProvider: TimelineProvider {
@@ -32,12 +51,23 @@ struct NexusWidgetProvider: TimelineProvider {
             artist: d.string(forKey: "nexus_widget_artist") ?? "Toque para ouvir",
             album: d.string(forKey: "nexus_widget_album") ?? "",
             isPlaying: d.bool(forKey: "nexus_widget_is_playing"),
-            progress: progress
+            isFavorite: d.bool(forKey: "nexus_widget_is_favorite"),
+            progress: progress,
+            accentHex: d.string(forKey: "nexus_widget_accent_hex") ?? "#8B5CF6"
         )
     }
 
     func placeholder(in context: Context) -> NexusWidgetEntry {
-        NexusWidgetEntry(date: Date(), title: "NEXUS MEDIA", artist: "Dark Romance Edition", album: "", isPlaying: false, progress: 0.4)
+        NexusWidgetEntry(
+            date: Date(),
+            title: "NEXUS MEDIA",
+            artist: "Dark Romance Edition",
+            album: "",
+            isPlaying: false,
+            isFavorite: false,
+            progress: 0.42,
+            accentHex: "#8B5CF6"
+        )
     }
 
     func getSnapshot(in context: Context, completion: @escaping (NexusWidgetEntry) -> Void) {
@@ -56,35 +86,73 @@ struct NexusMediaWidgetEntryView: View {
     @Environment(\.widgetFamily) var family
 
     var body: some View {
-        ZStack {
-            LinearGradient(
-                colors: [Color(red: 0.03, green: 0.02, blue: 0.05), Color(red: 0.14, green: 0.06, blue: 0.18)],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
+        let accent = Color(nexusHex: entry.accentHex)
+
+        if #available(iOS 16.0, *), family == .accessoryRectangular {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 4) {
                     Image(systemName: entry.isPlaying ? "waveform" : "music.note")
-                        .foregroundColor(Color(red: 1.0, green: 0.18, blue: 0.30))
-                    Text("NEXUS MEDIA")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundColor(.white.opacity(0.65))
-                    Spacer()
+                    Text("NEXUS MEDIA").font(.system(size: 9, weight: .bold))
                 }
-                Text(entry.title)
-                    .font(.system(size: family == .systemSmall ? 13 : 15, weight: .bold))
-                    .foregroundColor(.white)
-                    .lineLimit(1)
-                Text(entry.artist)
-                    .font(.system(size: 11))
-                    .foregroundColor(.white.opacity(0.72))
-                    .lineLimit(1)
-                if family != .systemSmall {
-                    ProgressView(value: entry.progress)
-                        .tint(Color(red: 1.0, green: 0.18, blue: 0.30))
-                }
+                Text(entry.title).font(.system(size: 12, weight: .bold)).lineLimit(1)
+                Text(entry.artist).font(.system(size: 10)).lineLimit(1).opacity(0.8)
             }
-            .padding(12)
+        } else {
+            ZStack {
+                LinearGradient(
+                    colors: [
+                        Color(red: 0.03, green: 0.03, blue: 0.05),
+                        accent.opacity(0.45),
+                        Color(red: 0.06, green: 0.04, blue: 0.09)
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                VStack(alignment: .leading, spacing: family == .systemLarge ? 12 : 6) {
+                    HStack {
+                        Image(systemName: entry.isPlaying ? "waveform" : "music.note")
+                            .foregroundColor(accent)
+                        Text("NEXUS MEDIA")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundColor(.white.opacity(0.75))
+                        Spacer()
+                        if entry.isFavorite {
+                            Image(systemName: "heart.fill")
+                                .font(.system(size: 11))
+                                .foregroundColor(Color(red: 1.0, green: 0.18, blue: 0.30))
+                        }
+                    }
+
+                    if family == .systemLarge {
+                        Spacer()
+                        RoundedRectangle(cornerRadius: 14)
+                            .fill(accent.opacity(0.28))
+                            .frame(height: 140)
+                            .overlay(
+                                Image(systemName: entry.isPlaying ? "play.circle.fill" : "music.note")
+                                    .font(.system(size: 46))
+                                    .foregroundColor(.white.opacity(0.9))
+                            )
+                        Spacer()
+                    }
+
+                    Text(entry.title)
+                        .font(.system(size: family == .systemSmall ? 13 : 16, weight: .bold))
+                        .foregroundColor(.white)
+                        .lineLimit(1)
+
+                    Text(entry.album.isEmpty || family == .systemSmall ? entry.artist : "\(entry.artist) · \(entry.album)")
+                        .font(.system(size: 11))
+                        .foregroundColor(.white.opacity(0.75))
+                        .lineLimit(1)
+
+                    if family != .systemSmall {
+                        ProgressView(value: entry.progress)
+                            .tint(accent)
+                    }
+                }
+                .padding(14)
+            }
         }
     }
 }
@@ -98,7 +166,14 @@ struct NexusMediaWidget: Widget {
             NexusMediaWidgetEntryView(entry: entry)
         }
         .configurationDisplayName("NEXUS MEDIA")
-        .description("Mostra a música atual e progresso diretamente na Tela de Início.")
-        .supportedFamilies([.systemSmall, .systemMedium])
+        .description("Mostra a faixa atual, álbum e progresso com cor dinâmica derivada da capa.")
+        .supportedFamilies(supportedFamilies())
+    }
+
+    private func supportedFamilies() -> [WidgetFamily] {
+        if #available(iOS 16.0, *) {
+            return [.systemSmall, .systemMedium, .systemLarge, .accessoryRectangular]
+        }
+        return [.systemSmall, .systemMedium, .systemLarge]
     }
 }
