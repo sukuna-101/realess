@@ -1,4 +1,4 @@
-import React, { useCallback, useRef } from 'react';
+import React, { useCallback, useEffect, useRef } from 'react';
 import { MediaArtwork } from './NeutralCover';
 import { formatDuration } from '../utils/classifier';
 
@@ -11,15 +11,18 @@ interface CircularProgressDialProps {
   accentColor: string;
   size?: number;
   disabled?: boolean;
+  playbackRate?: number;
   onSeek: (sec: number) => void;
   onCenterTap?: () => void;
 }
 
 /**
- * Iconic Circular Vinyl & Progress Ring Dial inspired by Reprodutor de Música v4.6.1:
- * - Rotating circular album artwork with subtle vinyl center groove
- * - Interactive SVG arc progress ring with draggable thumb dot
- * - Crisp live timer readout directly below or overlaid
+ * Iconic Circular Vinyl & Progress Ring Dial (fluid compositor-driven motion):
+ * - Preserves 100% of the visual design (vinyl cover, luminous arc, glowing dot, live timer)
+ * - Drives arc dashoffset + rotating thumb dot directly on SVG DOM refs via requestAnimationFrame
+ *   for continuous 60/90/120Hz motion with ZERO React re-renders per frame
+ * - Eliminates expensive per-frame SVG drop-shadow filters (replaced by soft layered SVG halo)
+ * - Pauses rAF automatically when paused, hidden, or dragging
  */
 export const CircularProgressDial: React.FC<CircularProgressDialProps> = ({
   src,
@@ -30,26 +33,101 @@ export const CircularProgressDial: React.FC<CircularProgressDialProps> = ({
   accentColor,
   size = 264,
   disabled = false,
+  playbackRate = 1,
   onSeek,
   onCenterTap,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const progressCircleRef = useRef<SVGCircleElement | null>(null);
+  const knobGroupRef = useRef<SVGGElement | null>(null);
+  const timeTextRef = useRef<HTMLSpanElement | null>(null);
   const draggingRef = useRef(false);
+
+  // Playback anchor used to smoothly interpolate between coarse HTMLAudioElement timeupdate ticks
+  const anchorTimeRef = useRef(currentTime);
+  const anchorPerfRef = useRef(typeof performance !== 'undefined' ? performance.now() : 0);
+  const lastRenderedSecRef = useRef(-1);
 
   const strokeWidth = 5;
   const ringGap = 14;
   const radius = size / 2 - strokeWidth - 6;
   const circumference = 2 * Math.PI * radius;
-  const ratio = duration > 0 ? Math.max(0, Math.min(1, currentTime / duration)) : 0;
-  const dashOffset = circumference * (1 - ratio);
-
-  // Start angle at 12 o'clock (-90deg)
-  const angleRad = (ratio * 360 - 90) * (Math.PI / 180);
   const center = size / 2;
-  const knobX = center + radius * Math.cos(angleRad);
-  const knobY = center + radius * Math.sin(angleRad);
-
   const artSize = Math.max(120, (radius - ringGap) * 2);
+
+  const applyVisualRatio = useCallback(
+    (sec: number) => {
+      const safeDur = duration > 0 ? duration : 0;
+      const clamped = safeDur > 0 ? Math.max(0, Math.min(safeDur, sec)) : 0;
+      const ratio = safeDur > 0 ? clamped / safeDur : 0;
+      const dashOffset = circumference * (1 - ratio);
+      const deg = ratio * 360;
+
+      if (progressCircleRef.current) {
+        progressCircleRef.current.setAttribute('stroke-dashoffset', dashOffset.toFixed(2));
+      }
+      if (knobGroupRef.current) {
+        knobGroupRef.current.setAttribute('transform', `rotate(${deg.toFixed(2)} ${center} ${center})`);
+      }
+      const wholeSec = Math.floor(clamped);
+      if (timeTextRef.current && wholeSec !== lastRenderedSecRef.current) {
+        lastRenderedSecRef.current = wholeSec;
+        timeTextRef.current.textContent = formatDuration(clamped);
+      }
+    },
+    [center, circumference, duration]
+  );
+
+  // Sync anchor softly with real audio time without jumping backwards on tiny tick jitter
+  useEffect(() => {
+    const now = performance.now();
+    const predicted =
+      isPlaying && !draggingRef.current
+        ? anchorTimeRef.current + ((now - anchorPerfRef.current) / 1000) * playbackRate
+        : anchorTimeRef.current;
+
+    const drift = Math.abs(currentTime - predicted);
+    if (!isPlaying || draggingRef.current || drift > 0.35 || currentTime < 0.25) {
+      anchorTimeRef.current = currentTime;
+      anchorPerfRef.current = now;
+      applyVisualRatio(currentTime);
+    } else if (drift > 0.04) {
+      // Gently pull anchor halfway toward true audio clock to stay locked without visible snap
+      anchorTimeRef.current = predicted + (currentTime - predicted) * 0.45;
+      anchorPerfRef.current = now;
+    }
+  }, [applyVisualRatio, currentTime, isPlaying, playbackRate]);
+
+  // Smooth display-native rAF interpolation loop (pauses cleanly when idle or tab/app hidden)
+  useEffect(() => {
+    applyVisualRatio(anchorTimeRef.current);
+    if (!isPlaying || duration <= 0 || disabled) return;
+
+    let rafId = 0;
+    const tick = (now: number) => {
+      if (!document.hidden && !draggingRef.current) {
+        const elapsedSec = ((now - anchorPerfRef.current) / 1000) * playbackRate;
+        const nextSec = Math.min(duration, Math.max(0, anchorTimeRef.current + elapsedSec));
+        applyVisualRatio(nextSec);
+      }
+      rafId = requestAnimationFrame(tick);
+    };
+
+    const onVisibility = () => {
+      if (!document.hidden) {
+        anchorPerfRef.current = performance.now();
+        anchorTimeRef.current = currentTime;
+        applyVisualRatio(currentTime);
+      }
+    };
+
+    document.addEventListener('visibilitychange', onVisibility);
+    rafId = requestAnimationFrame(tick);
+    return () => {
+      cancelAnimationFrame(rafId);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [applyVisualRatio, currentTime, disabled, duration, isPlaying, playbackRate]);
 
   const seekFromClientPoint = useCallback(
     (clientX: number, clientY: number) => {
@@ -62,9 +140,13 @@ export const CircularProgressDial: React.FC<CircularProgressDialProps> = ({
       let angle = Math.atan2(dy, dx) + Math.PI / 2;
       if (angle < 0) angle += Math.PI * 2;
       const nextRatio = Math.max(0, Math.min(1, angle / (Math.PI * 2)));
-      onSeek(nextRatio * duration);
+      const nextSec = nextRatio * duration;
+      anchorTimeRef.current = nextSec;
+      anchorPerfRef.current = performance.now();
+      applyVisualRatio(nextSec);
+      onSeek(nextSec);
     },
-    [disabled, duration, onSeek]
+    [applyVisualRatio, disabled, duration, onSeek]
   );
 
   const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
@@ -74,7 +156,6 @@ export const CircularProgressDial: React.FC<CircularProgressDialProps> = ({
     const dx = e.clientX - (rect.left + rect.width / 2);
     const dy = e.clientY - (rect.top + rect.height / 2);
     const dist = Math.hypot(dx, dy);
-    // Only grab the ring area so taps inside center toggle play/pause cleanly
     const ringRadiusScaled = (radius / size) * rect.width;
     if (Math.abs(dist - ringRadiusScaled) > 28) return;
 
@@ -89,8 +170,14 @@ export const CircularProgressDial: React.FC<CircularProgressDialProps> = ({
   };
 
   const handlePointerUp = () => {
+    if (!draggingRef.current) return;
     draggingRef.current = false;
+    anchorPerfRef.current = performance.now();
   };
+
+  const initialRatio = duration > 0 ? Math.max(0, Math.min(1, currentTime / duration)) : 0;
+  const initialDashOffset = circumference * (1 - initialRatio);
+  const initialDeg = initialRatio * 360;
 
   return (
     <div className="flex flex-col items-center gap-3 select-none">
@@ -99,7 +186,7 @@ export const CircularProgressDial: React.FC<CircularProgressDialProps> = ({
         className="relative flex items-center justify-center"
         style={{ width: size, height: size }}
       >
-        {/* Subtle outer aura glow */}
+        {/* Subtle outer aura glow (static GPU layer — opacity transition only) */}
         <div
           aria-hidden="true"
           className="absolute rounded-full pointer-events-none blur-2xl transition-opacity duration-500"
@@ -151,7 +238,7 @@ export const CircularProgressDial: React.FC<CircularProgressDialProps> = ({
           />
         </button>
 
-        {/* Interactive Progress Ring Overlay */}
+        {/* Interactive Progress Ring Overlay — updated directly via rAF refs */}
         <svg
           width={size}
           height={size}
@@ -172,8 +259,20 @@ export const CircularProgressDial: React.FC<CircularProgressDialProps> = ({
             stroke="rgba(255,255,255,0.16)"
             strokeWidth={strokeWidth}
           />
+          {/* Luminous outer arc halo (cheap stroke opacity, zero filter rasterization) */}
+          <circle
+            cx={center}
+            cy={center}
+            r={radius}
+            fill="none"
+            stroke={accentColor}
+            strokeWidth={strokeWidth + 4}
+            strokeOpacity={isPlaying ? 0.14 : 0.05}
+            transform={`rotate(-90 ${center} ${center})`}
+          />
           {/* Progress arc */}
           <circle
+            ref={progressCircleRef}
             cx={center}
             cy={center}
             r={radius}
@@ -182,29 +281,37 @@ export const CircularProgressDial: React.FC<CircularProgressDialProps> = ({
             strokeWidth={strokeWidth}
             strokeLinecap="round"
             strokeDasharray={circumference}
-            strokeDashoffset={dashOffset}
+            strokeDashoffset={initialDashOffset}
             transform={`rotate(-90 ${center} ${center})`}
-            style={{ transition: draggingRef.current ? 'none' : 'stroke-dashoffset 120ms linear' }}
           />
-          {/* Draggable thumb knob */}
+          {/* Draggable thumb knob rotated around dial center via pure SVG transform */}
           {duration > 0 && (
-            <circle
-              cx={knobX}
-              cy={knobY}
-              r={7.5}
-              fill="#FFFFFF"
-              stroke={accentColor}
-              strokeWidth={3}
-              className="cursor-grab active:cursor-grabbing"
-              style={{ filter: `drop-shadow(0 0 6px ${accentColor})` }}
-            />
+            <g ref={knobGroupRef} transform={`rotate(${initialDeg.toFixed(2)} ${center} ${center})`}>
+              {/* Soft halo replacing expensive SVG drop-shadow filter */}
+              <circle
+                cx={center}
+                cy={center - radius}
+                r={12}
+                fill={accentColor}
+                fillOpacity={0.28}
+              />
+              <circle
+                cx={center}
+                cy={center - radius}
+                r={7.5}
+                fill="#FFFFFF"
+                stroke={accentColor}
+                strokeWidth={3}
+                className="cursor-grab active:cursor-grabbing"
+              />
+            </g>
           )}
         </svg>
       </div>
 
-      {/* Prominent timer readout matching video 01:18 */}
+      {/* Prominent timer readout — updated directly on whole-second changes */}
       <div className="flex items-center gap-1.5 text-sm font-mono-tabular">
-        <span className="font-bold" style={{ color: '#FFFFFF' }}>
+        <span ref={timeTextRef} className="font-bold" style={{ color: '#FFFFFF' }}>
           {formatDuration(currentTime)}
         </span>
         <span style={{ color: 'rgba(255,255,255,0.45)' }}>/</span>

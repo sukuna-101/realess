@@ -27,6 +27,22 @@ import { computeSha256, NexusBackupBundle, storageDb } from '../services/storage
 import { subscribeNativeMediaActions, syncNativePlaybackAndWidgets } from '../services/nativeBridge';
 import { buildShuffledOrder, getNextShuffledTrackId } from '../utils/vault';
 import { dedupeQueueIds, QueueSource, syncQueueWithPlaylistMutation } from '../utils/queueManager';
+import { buildFlowOrder } from '../utils/smartPlaylists';
+import {
+  addNamedQueueSlot,
+  loadMultiQueueState,
+  persistMultiQueueState,
+  removeNamedQueueSlot,
+  renameNamedQueueSlot,
+  upsertQueueSlotSnapshot,
+} from '../utils/multiQueue';
+import {
+  AUTO_SYNC_COOLDOWN_MS,
+  formatSyncSummaryMessage,
+  resolveInitialMediaStoreCursor,
+  shouldEmitSyncNotification,
+  shouldRunAutoSync,
+} from '../utils/librarySyncPolicy';
 import { createSeedMediaItems, createSeedPlaylists } from '../data/seedLibrary';
 import {
   ActivityEntry,
@@ -49,6 +65,7 @@ import {
   MediaFolder,
   MediaItem,
   MusicSubTab,
+  NamedQueueSlot,
   NavSection,
   NexusCollection,
   Playlist,
@@ -266,6 +283,20 @@ interface NexusContextValue {
   clearQueue: () => void;
   removeFromQueue: (id: string) => void;
   reorderQueue: (fromIdx: number, toIdx: number) => void;
+  queueSlots: NamedQueueSlot[];
+  activeQueueSlotId: string;
+  createQueueSlot: (name: string, seedWithCurrent?: boolean) => void;
+  switchQueueSlot: (slotId: string) => void;
+  renameQueueSlot: (slotId: string, name: string) => void;
+  deleteQueueSlot: (slotId: string) => void;
+  applyFlowModeToQueue: () => void;
+  saveQueueAsPlaylist: (name?: string) => Promise<Playlist | null>;
+  abRepeat: { pointA: number | null; pointB: number | null };
+  setAbPointA: (sec?: number) => void;
+  setAbPointB: (sec?: number) => void;
+  clearAbRepeat: () => void;
+  updateMediaRating: (id: string, rating: number) => Promise<void>;
+  updateMediaTags: (id: string, tags: string[]) => Promise<void>;
   toggleFavorite: (id: string) => Promise<void>;
   toggleHiddenMedia: (id: string) => Promise<void>;
   toggleHiddenFolder: (folderKey: string) => void;
@@ -295,6 +326,12 @@ interface NexusContextValue {
         | 'lyricsOffsetSec'
         | 'linkedMvMediaId'
         | 'hidden'
+        | 'composer'
+        | 'rating'
+        | 'tags'
+        | 'replayGainDb'
+        | 'replayGainAlbumDb'
+        | 'replayGainPeak'
       >
     >
   ) => Promise<void>;
@@ -462,6 +499,13 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const importRunControllerRef = useRef<ImportRunController | null>(null);
   const persistRequestedOnceRef = useRef(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const [initialMultiQueue] = useState(() => loadMultiQueueState());
+  const [queueSlots, setQueueSlots] = useState<NamedQueueSlot[]>(initialMultiQueue.slots);
+  const [activeQueueSlotId, setActiveQueueSlotId] = useState<string>(initialMultiQueue.activeId);
+  const [abRepeat, setAbRepeat] = useState<{ pointA: number | null; pointB: number | null }>({
+    pointA: null,
+    pointB: null,
+  });
 
   const abortControllersRef = useRef<Map<string, AbortController>>(new Map());
   const partialDownloadsRef = useRef<Map<string, PartialDownloadSession>>(new Map());
@@ -667,6 +711,13 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       if (patch.volumeBoostPercent !== undefined) {
         audioEngine.setVolumeBoostPercent(patch.volumeBoostPercent);
       }
+      if (patch.lowPowerMode !== undefined && typeof document !== 'undefined') {
+        document.documentElement.setAttribute('data-low-power', patch.lowPowerMode ? 'true' : 'false');
+      }
+      if ((patch.animationLevel !== undefined || patch.animationsEnabled !== undefined) && typeof document !== 'undefined') {
+        const effectiveLevel = next.animationLevel ?? (next.animationsEnabled ? 'full' : 'off');
+        document.documentElement.setAttribute('data-animation-level', effectiveLevel);
+      }
       return next;
     });
   }, []);
@@ -834,14 +885,8 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
     })();
 
-    const onFocus = () => {
-      void revalidateWatchedFolders(false);
-    };
-    window.addEventListener('focus', onFocus);
-
     return () => {
       mounted = false;
-      window.removeEventListener('focus', onFocus);
     };
   }, [logActivity, pushToast, refreshStorageStats, revalidateWatchedFolders]);
 
@@ -1779,6 +1824,206 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       if (moved) copy.splice(toIdx, 0, moved);
       return copy;
     });
+  }, []);
+
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.setAttribute('data-low-power', settings.lowPowerMode ? 'true' : 'false');
+      const effectiveLevel = settings.animationLevel ?? (settings.animationsEnabled ? 'full' : 'off');
+      document.documentElement.setAttribute('data-animation-level', effectiveLevel);
+    }
+  }, [settings.animationLevel, settings.animationsEnabled, settings.lowPowerMode]);
+
+  useEffect(() => {
+    const mode = settings.replayGainMode || 'off';
+    const track = libraryRef.current.find((m) => m.id === currentMediaId);
+    if (mode === 'off' || !track) {
+      audioEngine.setReplayGainDb(null);
+      return;
+    }
+    const db = mode === 'album' ? (track.replayGainAlbumDb ?? track.replayGainDb) : track.replayGainDb;
+    audioEngine.setReplayGainDb(db, track.replayGainPeak);
+  }, [currentMediaId, settings.replayGainMode]);
+
+  useEffect(() => {
+    // Clear A-B loop whenever switching tracks so loop points never carry over wrongly
+    audioEngine.clearAbRepeat();
+    setAbRepeat({ pointA: null, pointB: null });
+  }, [currentMediaId]);
+
+  const setAbPointA = useCallback((sec?: number) => {
+    const val = sec !== undefined ? sec : audioEngine.getAudioElement().currentTime;
+    audioEngine.setAbPointA(val);
+    setAbRepeat(audioEngine.getAbRepeat());
+  }, []);
+
+  const setAbPointB = useCallback((sec?: number) => {
+    const val = sec !== undefined ? sec : audioEngine.getAudioElement().currentTime;
+    audioEngine.setAbPointB(val);
+    setAbRepeat(audioEngine.getAbRepeat());
+  }, []);
+
+  const clearAbRepeat = useCallback(() => {
+    audioEngine.clearAbRepeat();
+    setAbRepeat({ pointA: null, pointB: null });
+  }, []);
+
+  const persistCurrentSlotSnapshot = useCallback(
+    (slots: NamedQueueSlot[], slotId: string): NamedQueueSlot[] => {
+      const updated = upsertQueueSlotSnapshot(slots, slotId, {
+        trackIds: queueIdsRef.current,
+        currentTrackId: currentMediaIdRef.current || undefined,
+        positionSec: audioEngine.getAudioElement().currentTime || 0,
+        shuffle,
+        repeat,
+        sourceLabel: queueSource?.label,
+      });
+      return updated;
+    },
+    [queueSource?.label, repeat, shuffle]
+  );
+
+  const createQueueSlot = useCallback(
+    (name: string, seedWithCurrent = false) => {
+      setQueueSlots((prev) => {
+        const saved = persistCurrentSlotSnapshot(prev, activeQueueSlotId);
+        const { slots: next, created } = addNamedQueueSlot(
+          saved,
+          name,
+          seedWithCurrent ? queueIdsRef.current : []
+        );
+        persistMultiQueueState(next, activeQueueSlotId);
+        pushToast(`Fila "${created.name}" criada.`, 'success');
+        return next;
+      });
+    },
+    [activeQueueSlotId, persistCurrentSlotSnapshot, pushToast]
+  );
+
+  const switchQueueSlot = useCallback(
+    (slotId: string) => {
+      if (slotId === activeQueueSlotId) return;
+      setQueueSlots((prev) => {
+        const saved = persistCurrentSlotSnapshot(prev, activeQueueSlotId);
+        const target = saved.find((s) => s.id === slotId);
+        if (!target) return saved;
+        const validIds = target.trackIds.filter((id) => libraryRef.current.some((m) => m.id === id));
+        setQueueIds(validIds);
+        setQueueSource({ kind: 'custom', id: target.id, label: target.name });
+        setShuffle(target.shuffle);
+        setRepeat(target.repeat);
+        setActiveQueueSlotId(target.id);
+        persistMultiQueueState(saved, target.id);
+        if (target.currentTrackId) {
+          const item = libraryRef.current.find((m) => m.id === target.currentTrackId);
+          if (item) {
+            void playItem(item, undefined, false, {
+              startPositionSec: target.positionSec > 1 ? target.positionSec : 0,
+              source: { kind: 'custom', id: target.id, label: target.name },
+            });
+          }
+        }
+        pushToast(`Fila "${target.name}" ativada (${validIds.length} faixas).`, 'info');
+        return saved;
+      });
+    },
+    [activeQueueSlotId, persistCurrentSlotSnapshot, playItem, pushToast]
+  );
+
+  const renameQueueSlot = useCallback(
+    (slotId: string, name: string) => {
+      setQueueSlots((prev) => {
+        const next = renameNamedQueueSlot(prev, slotId, name);
+        persistMultiQueueState(next, activeQueueSlotId);
+        return next;
+      });
+    },
+    [activeQueueSlotId]
+  );
+
+  const deleteQueueSlot = useCallback(
+    (slotId: string) => {
+      setQueueSlots((prev) => {
+        const { slots: next, fallbackActiveId } = removeNamedQueueSlot(prev, slotId);
+        const targetActive = slotId === activeQueueSlotId ? fallbackActiveId : activeQueueSlotId;
+        setActiveQueueSlotId(targetActive);
+        persistMultiQueueState(next, targetActive);
+        pushToast('Fila removida.', 'info');
+        return next;
+      });
+    },
+    [activeQueueSlotId, pushToast]
+  );
+
+  const applyFlowModeToQueue = useCallback(() => {
+    const activeId = currentMediaIdRef.current;
+    const byId = new Map(libraryRef.current.map((m) => [m.id, m]));
+    const items = queueIdsRef.current.map((id) => byId.get(id)).filter((m): m is MediaItem => Boolean(m));
+    if (items.length <= 2) {
+      pushToast('Adicione pelo menos 3 faixas na fila para ativar o Flow Mode.', 'info');
+      return;
+    }
+    const ordered = buildFlowOrder(items, {
+      prioritizeFavorites: true,
+      avoidRecentDays: 3,
+      shuffleSeed: Date.now() & 0xffff,
+    });
+    const nextIds = activeId
+      ? [activeId, ...ordered.filter((m) => m.id !== activeId).map((m) => m.id)]
+      : ordered.map((m) => m.id);
+    setQueueIds(nextIds);
+    pushToast('Flow Mode aplicado à fila (playlist original preservada).', 'success');
+  }, [pushToast]);
+
+  const saveQueueAsPlaylist = useCallback(
+    async (name?: string): Promise<Playlist | null> => {
+      const snapshotIds = [...queueIdsRef.current].filter((id) =>
+        libraryRef.current.some((m) => m.id === id)
+      );
+      if (snapshotIds.length === 0) {
+        pushToast('A fila está vazia — adicione faixas antes de salvar como playlist.', 'info');
+        return null;
+      }
+      const dateStamp = new Date().toLocaleDateString('pt-BR');
+      const sourceLabel = queueSource?.label?.trim();
+      const playlistName =
+        name?.trim() ||
+        (sourceLabel ? `Fila · ${sourceLabel}` : `Fila salva (${dateStamp})`);
+      const now = Date.now();
+      const pl: Playlist = {
+        id: `pl-${now}`,
+        name: playlistName,
+        description: `Salva a partir da fila (${snapshotIds.length} ${snapshotIds.length === 1 ? 'faixa' : 'faixas'}).`,
+        favorite: false,
+        trackIds: snapshotIds,
+        createdAt: now,
+        updatedAt: now,
+      };
+      setPlaylists((prev) => [pl, ...prev]);
+      await storageDb.savePlaylist(pl);
+      pushToast(`Playlist "${pl.name}" salva com ${snapshotIds.length} faixas.`, 'success');
+      logActivity('Fila salva como playlist', `${pl.name} (${snapshotIds.length})`, 'success');
+      return pl;
+    },
+    [logActivity, pushToast, queueSource?.label]
+  );
+
+  const updateMediaRating = useCallback(async (id: string, rating: number) => {
+    const clamped = Math.max(0, Math.min(5, Math.round(rating)));
+    const target = libraryRef.current.find((m) => m.id === id);
+    if (!target) return;
+    const updated = { ...target, rating: clamped };
+    setLibrary((prev) => prev.map((m) => (m.id === id ? updated : m)));
+    await storageDb.saveMedia(updated);
+  }, []);
+
+  const updateMediaTags = useCallback(async (id: string, tags: string[]) => {
+    const clean = [...new Set(tags.map((t) => t.trim()).filter(Boolean))].slice(0, 12);
+    const target = libraryRef.current.find((m) => m.id === id);
+    if (!target) return;
+    const updated = { ...target, tags: clean };
+    setLibrary((prev) => prev.map((m) => (m.id === id ? updated : m)));
+    await storageDb.saveMedia(updated);
   }, []);
 
   const toggleFavorite = useCallback(async (id: string) => {
@@ -3850,15 +4095,22 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           );
         }
 
-        if (!silent) {
+        const shouldNotify = shouldEmitSyncNotification({
+          trigger: silent ? 'auto-background' : 'manual',
+          addedCount: diff.toImport.length,
+          removedCount: diff.removedIds.length,
+          notifyOnImport: settingsRef.current.notifyOnImport,
+          notifyOnScanVerify: settingsRef.current.notifyOnScanVerify ?? false,
+          notifyOnlyLongOps: settingsRef.current.notifyOnlyLongOps ?? true,
+        });
+        if (shouldNotify) {
           pushToast(
-            `Pasta "${wf.name}" sincronizada: ${diff.toImport.length} novo(s), ${diff.unchanged.length} inalterado(s), ${diff.removedIds.length} ausente(s).`,
-            'success'
-          );
-        } else if (diff.toImport.length > 0) {
-          pushToast(
-            `Sincronização automática (${wf.name}): ${diff.toImport.length} novo(s) arquivo(s) importado(s).`,
-            'info'
+            formatSyncSummaryMessage({
+              label: `Pasta "${wf.name}"`,
+              addedCount: diff.toImport.length,
+              removedCount: diff.removedIds.length,
+            }),
+            diff.toImport.length > 0 ? 'success' : 'info'
           );
         }
       } finally {
@@ -3868,22 +4120,64 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [importFiles, pushToast]
   );
 
-  // Automatic non-prompting incremental sync on startup (after library load), window focus, and tab return
+  // Smart non-intrusive incremental sync with persistent 30-min cooldown (zero repetitive scans/popups on open/resume)
   useEffect(() => {
     if (libraryLoading) return;
     let nativeSyncInFlight = false;
-    let lastNativeSyncAttemptMs = 0;
+    const syncFlagKey = 'nexus_last_mediastore_sync_sec';
+    const lastAttemptKey = 'nexus_last_native_sync_attempt_ms';
+    const lastFolderAttemptKey = 'nexus_last_folder_sync_attempt_ms';
 
-    const runNativeAndroidAutoScan = async () => {
-      if (nativeSyncInFlight || Date.now() - lastNativeSyncAttemptMs < 60_000) return;
+    const readPersistedMs = (key: string): number => {
+      try {
+        return Number(localStorage.getItem(key) || '0') || 0;
+      } catch {
+        return 0;
+      }
+    };
+    const writePersistedMs = (key: string, val: number) => {
+      try {
+        localStorage.setItem(key, String(val));
+      } catch {
+        // ignore quota errors
+      }
+    };
+
+    const runNativeAndroidAutoScan = async (trigger: 'auto-background' | 'auto-resume') => {
       const caps = getPlatformCapabilities();
       if (caps.platform !== 'android-capacitor' || !caps.hasMediaStoreBridge) return;
+      const nowMs = Date.now();
+      const lastAttemptMs = readPersistedMs(lastAttemptKey);
+      if (
+        !shouldRunAutoSync({
+          trigger,
+          lastAttemptMs,
+          nowMs,
+          inFlight: nativeSyncInFlight,
+          cooldownMs: AUTO_SYNC_COOLDOWN_MS,
+        })
+      ) {
+        return;
+      }
+
       nativeSyncInFlight = true;
-      lastNativeSyncAttemptMs = Date.now();
-      const syncFlagKey = 'nexus_last_mediastore_sync_sec';
-      const nowSec = Math.floor(Date.now() / 1000);
-      const lastSyncSec = Number(localStorage.getItem(syncFlagKey) || '0') || 0;
+      writePersistedMs(lastAttemptKey, nowMs);
+      const nowSec = Math.floor(nowMs / 1000);
+      const storedCursorSec = Number(localStorage.getItem(syncFlagKey) || '0') || 0;
+      const cursorDecision = resolveInitialMediaStoreCursor({
+        storedCursorSec,
+        existingLibraryCount: libraryRef.current.length,
+        nowSec,
+      });
+
+      if (cursorDecision.mode === 'skip-and-seed') {
+        localStorage.setItem(syncFlagKey, String(cursorDecision.nextCursorSec));
+        nativeSyncInFlight = false;
+        return;
+      }
+
       const androidProvider = new AndroidFileProvider();
+      const startedAt = performance.now();
 
       try {
         let entries: Array<{
@@ -3895,8 +4189,8 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           dateModifiedSec?: number;
         }> = [];
 
-        if (lastSyncSec > 0) {
-          const delta = await androidProvider.syncMediaStoreIncremental(lastSyncSec);
+        if (cursorDecision.mode === 'incremental') {
+          const delta = await androidProvider.syncMediaStoreIncremental(storedCursorSec);
           entries = delta.addedOrModified;
         } else {
           const full = await androidProvider.scanDeviceMediaLibrary();
@@ -3921,37 +4215,63 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             await importFiles(materializedFiles, 'folder', 'auto', undefined, relPaths);
           }
         }
-        localStorage.setItem(syncFlagKey, String(nowSec));
+        localStorage.setItem(syncFlagKey, String(cursorDecision.nextCursorSec));
       } catch {
-        // Silent best-effort sync; user can still pick folders manually
+        // Silent best-effort sync: NEVER delete existing library entries on transient read errors
+        const elapsed = performance.now() - startedAt;
+        if (
+          shouldEmitSyncNotification({
+            trigger,
+            addedCount: 0,
+            durationMs: elapsed,
+            hasActionableError: false,
+          })
+        ) {
+          logActivity('Sincronização incremental', 'Adiada devido a erro temporário de leitura.', 'warning');
+        }
       } finally {
         nativeSyncInFlight = false;
       }
     };
 
-    const runAutoSync = () => {
+    const runAutoSync = (trigger: 'auto-background' | 'auto-resume') => {
       const now = Date.now();
+      const lastFolderGlobal = readPersistedMs(lastFolderAttemptKey);
+      let checkedAnyFolder = false;
       for (const wf of watchedFoldersRef.current) {
-        if (wf.paused || !wf.autoImport || wf.permissionStatus !== 'granted') continue;
-        const lastCheck = lastAutoSyncMsRef.current.get(wf.id) ?? 0;
-        if (now - lastCheck < 30_000) continue;
+        const lastCheck = Math.max(lastAutoSyncMsRef.current.get(wf.id) ?? 0, wf.lastScannedAt ?? 0, lastFolderGlobal);
+        if (
+          !shouldRunAutoSync({
+            trigger,
+            lastAttemptMs: lastCheck,
+            nowMs: now,
+            paused: Boolean(wf.paused || !wf.autoImport),
+            permissionStatus: wf.permissionStatus,
+            cooldownMs: AUTO_SYNC_COOLDOWN_MS,
+          })
+        ) {
+          continue;
+        }
+        checkedAnyFolder = true;
+        lastAutoSyncMsRef.current.set(wf.id, now);
         void rescanWatchedFolder(wf.id, false, true);
       }
-      void runNativeAndroidAutoScan();
+      if (checkedAnyFolder) {
+        writePersistedMs(lastFolderAttemptKey, now);
+      }
+      void runNativeAndroidAutoScan(trigger);
     };
-    const startupTimer = window.setTimeout(runAutoSync, 900);
-    const onFocus = () => runAutoSync();
+
+    const startupTimer = window.setTimeout(() => runAutoSync('auto-background'), 3500);
     const onVisibility = () => {
-      if (document.visibilityState === 'visible') runAutoSync();
+      if (document.visibilityState === 'visible') runAutoSync('auto-resume');
     };
-    window.addEventListener('focus', onFocus);
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
       window.clearTimeout(startupTimer);
-      window.removeEventListener('focus', onFocus);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [importFiles, libraryLoading, rescanWatchedFolder]);
+  }, [importFiles, libraryLoading, logActivity, rescanWatchedFolder]);
 
   const continueFolderScan = useCallback(async () => {
     const cursor = lastScanSummary?.continuationCursor;
@@ -4470,6 +4790,20 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       clearQueue,
       removeFromQueue,
       reorderQueue,
+      queueSlots,
+      activeQueueSlotId,
+      createQueueSlot,
+      switchQueueSlot,
+      renameQueueSlot,
+      deleteQueueSlot,
+      applyFlowModeToQueue,
+      saveQueueAsPlaylist,
+      abRepeat,
+      setAbPointA,
+      setAbPointB,
+      clearAbRepeat,
+      updateMediaRating,
+      updateMediaTags,
       toggleFavorite,
       toggleHiddenMedia,
       toggleHiddenFolder,
@@ -4657,6 +4991,20 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       clearQueue,
       removeFromQueue,
       reorderQueue,
+      queueSlots,
+      activeQueueSlotId,
+      createQueueSlot,
+      switchQueueSlot,
+      renameQueueSlot,
+      deleteQueueSlot,
+      applyFlowModeToQueue,
+      saveQueueAsPlaylist,
+      abRepeat,
+      setAbPointA,
+      setAbPointB,
+      clearAbRepeat,
+      updateMediaRating,
+      updateMediaTags,
       toggleFavorite,
       toggleHiddenMedia,
       toggleHiddenFolder,

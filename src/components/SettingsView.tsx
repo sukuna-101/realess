@@ -406,18 +406,43 @@ export const SettingsView: React.FC = () => {
               <ThemeStudioPanel />
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t text-xs" style={{ borderColor: 'var(--nm-border-subtle)' }}>
+                <label className="flex items-center justify-between gap-2">
+                  <span>Nível de animações</span>
+                  <select
+                    aria-label="Nível de animações"
+                    value={settings.animationLevel ?? (settings.animationsEnabled ? 'full' : 'off')}
+                    onChange={(e) => {
+                      const level = e.target.value as 'full' | 'reduced' | 'off';
+                      updateSettings({
+                        animationLevel: level,
+                        animationsEnabled: level !== 'off',
+                      });
+                    }}
+                    className="px-2.5 py-1 rounded-lg border outline-none cursor-pointer"
+                    style={{
+                      backgroundColor: 'var(--nm-surface-muted)',
+                      borderColor: 'var(--nm-border-subtle)',
+                      color: 'var(--nm-text)',
+                    }}
+                  >
+                    <option value="full">Completo</option>
+                    <option value="reduced">Reduzido</option>
+                    <option value="off">Desativado</option>
+                  </select>
+                </label>
+
                 <div className="flex items-center justify-between gap-2">
-                  <span>Animações suaves de interface</span>
+                  <span>Modo Economia de Recursos</span>
                   <button
                     type="button"
                     role="switch"
-                    aria-checked={settings.animationsEnabled}
-                    aria-label="Animações suaves de interface"
-                    onClick={() => updateSettings({ animationsEnabled: !settings.animationsEnabled })}
+                    aria-checked={Boolean(settings.lowPowerMode)}
+                    aria-label="Modo Economia de Recursos"
+                    onClick={() => updateSettings({ lowPowerMode: !settings.lowPowerMode })}
                     className="w-9 h-5 rounded-full p-0.5 flex items-center cursor-pointer"
                     style={{
-                      backgroundColor: settings.animationsEnabled ? 'var(--nm-accent)' : 'var(--nm-slider-track)',
-                      justifyContent: settings.animationsEnabled ? 'flex-end' : 'flex-start',
+                      backgroundColor: settings.lowPowerMode ? 'var(--nm-accent)' : 'var(--nm-slider-track)',
+                      justifyContent: settings.lowPowerMode ? 'flex-end' : 'flex-start',
                     }}
                   >
                     <span className="w-4 h-4 rounded-full bg-white block" />
@@ -1595,6 +1620,22 @@ export const SettingsView: React.FC = () => {
                   type="checkbox"
                   checked={settings.notifyOnImport}
                   onChange={(e) => updateSettings({ notifyOnImport: e.target.checked })}
+                />
+              </label>
+              <label className="flex items-center justify-between text-xs cursor-pointer">
+                <span>Notificar verificações da biblioteca</span>
+                <input
+                  type="checkbox"
+                  checked={settings.notifyOnScanVerify ?? false}
+                  onChange={(e) => updateSettings({ notifyOnScanVerify: e.target.checked })}
+                />
+              </label>
+              <label className="flex items-center justify-between text-xs cursor-pointer">
+                <span>Notificar apenas operações demoradas ou lotes grandes</span>
+                <input
+                  type="checkbox"
+                  checked={settings.notifyOnlyLongOps ?? true}
+                  onChange={(e) => updateSettings({ notifyOnlyLongOps: e.target.checked })}
                 />
               </label>
               <label className="flex items-center justify-between text-xs cursor-pointer">

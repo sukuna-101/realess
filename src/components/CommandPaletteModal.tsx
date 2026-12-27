@@ -34,7 +34,7 @@ import { fuzzyScoreText } from '../utils/fuzzySearch';
 
 interface CommandEntry {
   id: string;
-  group: 'Ações rápidas' | 'Mídias' | 'Álbuns & Artistas' | 'Playlists & Pastas';
+  group: 'Ações rápidas' | 'Mídias' | 'Letras' | 'Álbuns & Artistas' | 'Playlists & Pastas';
   title: string;
   subtitle: string;
   score: number;
@@ -328,6 +328,30 @@ export const CommandPaletteModal: React.FC = () => {
       }
       mediaHits.sort((a, b) => b.score - a.score);
       results.push(...mediaHits.slice(0, 10));
+
+      if (q.length >= 3) {
+        const lowerQ = q.toLowerCase();
+        const lyricHits: CommandEntry[] = [];
+        for (const m of library) {
+          if (m.category !== 'music' || !m.lyrics) continue;
+          const idx = m.lyrics.toLowerCase().indexOf(lowerQ);
+          if (idx < 0) continue;
+          const start = Math.max(0, idx - 24);
+          const snippet = m.lyrics.slice(start, start + 72).replace(/\s+/g, ' ').trim();
+          lyricHits.push({
+            id: `lyric-${m.id}`,
+            group: 'Letras',
+            title: m.title,
+            subtitle: `${m.artist} · "...${snippet}..."`,
+            score: 40,
+            mediaItem: m,
+            icon: <FileText className="w-4 h-4" style={{ color: 'var(--nm-accent-bright)' }} />,
+            run: () => void playItem(m),
+          });
+          if (lyricHits.length >= 6) break;
+        }
+        results.push(...lyricHits);
+      }
 
       const seenAlbums = new Set<string>();
       const seenArtists = new Set<string>();

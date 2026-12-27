@@ -1,0 +1,46 @@
+name: NEXUS MEDIA CI Quality Gate
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install dependencies
+        run: npm install --legacy-peer-deps
+
+      - name: TypeScript check (lint)
+        run: npm run lint
+
+      - name: Run unit, security & scale tests
+        run: npm test
+
+      - name: Verify build environment & native resources
+        run: npm run audit:env
+
+      - name: Validate release web bundle
+        run: npm run build:release
+
+      - name: Syntax check Electron & release scripts
+        run: |
+          node --check electron/main.cjs
+          node --check electron/preload.cjs
+          for f in scripts/*.mjs; do node --check "$f"; done

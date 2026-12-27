@@ -82,12 +82,25 @@ export async function checkForNexusUpdates(
     const latestTag = String(newest.tag_name || '').replace(/^v/i, '');
     const cmp = compareSemver(latestTag, currentVersion);
 
+    const fallbackReleaseUrl = `https://github.com/${repo}/releases`;
+    let safeReleaseUrl = fallbackReleaseUrl;
+    if (typeof newest.html_url === 'string') {
+      try {
+        const parsed = new URL(newest.html_url);
+        if (parsed.protocol === 'https:' && parsed.hostname.toLowerCase() === 'github.com') {
+          safeReleaseUrl = parsed.toString();
+        }
+      } catch {
+        safeReleaseUrl = fallbackReleaseUrl;
+      }
+    }
+
     return {
       status: cmp > 0 ? 'update-available' : 'up-to-date',
       currentVersion,
       latestVersion: latestTag,
       releaseName: newest.name || `NEXUS MEDIA v${latestTag}`,
-      releaseUrl: newest.html_url || `https://github.com/${repo}/releases`,
+      releaseUrl: safeReleaseUrl,
       publishedAt: newest.published_at,
       notes: typeof newest.body === 'string' ? newest.body.slice(0, 600) : undefined,
     };

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Optical-centered minimalist rounded Play triangle -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M8.5,5.8c-0.66,-0.42 -1.5,0.06 -1.5,0.84v10.72c0,0.78 0.84,1.26 1.5,0.84l8.6,-5.36c0.62,-0.39 0.62,-1.29 0,-1.68L8.5,5.8z" />
+</vector>

@@ -143,6 +143,13 @@ async function startServer() {
     next();
   });
 
+  // Never cache ephemeral transfer tokens, downloaded media, or lyrics proxy responses
+  app.use('/api', (_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Pragma', 'no-cache');
+    next();
+  });
+
   // Healthcheck
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, activeSessions: sessions.size });
@@ -653,7 +660,13 @@ async function startServer() {
     }
 
     const file = session.files.find((f) => f.id === req.params.fileId);
-    if (!file || !fs.existsSync(file.tempFilePath)) {
+    if (!file) {
+      res.status(404).json({ error: 'Arquivo não encontrado na sessão.' });
+      return;
+    }
+    const resolvedBase = path.resolve(TRANSFER_TMP_DIR);
+    const resolvedFile = path.resolve(file.tempFilePath);
+    if (!resolvedFile.startsWith(resolvedBase + path.sep) || !fs.existsSync(resolvedFile)) {
       res.status(404).json({ error: 'Arquivo não encontrado na sessão.' });
       return;
     }

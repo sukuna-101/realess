@@ -15,14 +15,33 @@ test('checkForNexusUpdates detects newer stable release without auto-installing'
     ok: true,
     json: async () => [
       { tag_name: 'android-latest', prerelease: true, draft: false },
-      { tag_name: 'v2.2.0', name: 'NEXUS 2.2', html_url: 'https://example.com/r', prerelease: false, draft: false },
+      {
+        tag_name: 'v2.2.0',
+        name: 'NEXUS 2.2',
+        html_url: 'https://github.com/sukuna-101/realess/releases/tag/v2.2.0',
+        prerelease: false,
+        draft: false,
+      },
     ],
   })) as unknown as typeof fetch;
 
   const res = await checkForNexusUpdates('2.0.0', 'sukuna-101/realess', mockFetch);
   assert.equal(res.status, 'update-available');
   assert.equal(res.latestVersion, '2.2.0');
-  assert.equal(res.releaseUrl, 'https://example.com/r');
+  assert.equal(res.releaseUrl, 'https://github.com/sukuna-101/realess/releases/tag/v2.2.0');
+});
+
+test('checkForNexusUpdates rejects untrusted or non-https release URLs', async () => {
+  for (const badUrl of ['https://example.com/evil', 'http://github.com/a/b', 'javascript:alert(1)']) {
+    const mockFetch = (async () => ({
+      ok: true,
+      json: async () => [
+        { tag_name: 'v2.3.0', name: 'NEXUS 2.3', html_url: badUrl, prerelease: false, draft: false },
+      ],
+    })) as unknown as typeof fetch;
+    const res = await checkForNexusUpdates('2.0.0', 'sukuna-101/realess', mockFetch);
+    assert.equal(res.releaseUrl, 'https://github.com/sukuna-101/realess/releases');
+  }
 });
 
 test('checkForNexusUpdates handles offline errors gracefully', async () => {

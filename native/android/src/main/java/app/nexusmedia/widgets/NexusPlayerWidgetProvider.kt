@@ -73,6 +73,19 @@ abstract class BaseNexusWidgetProvider(
         val coverBmp = NexusPlaybackPlugin.cachedCoverBitmap
         val blurredBgBmp = NexusPlaybackPlugin.cachedBlurredBgBitmap
 
+        val icPlayId = context.resources.getIdentifier(
+            if (styleKey == "custom") "ic_nexus_play" else "ic_nexus_play_dark",
+            "drawable",
+            pkg
+        )
+        val icPauseId = context.resources.getIdentifier(
+            if (styleKey == "custom") "ic_nexus_pause" else "ic_nexus_pause_dark",
+            "drawable",
+            pkg
+        )
+        val icFavOnId = context.resources.getIdentifier("ic_nexus_heart_filled", "drawable", pkg)
+        val icFavOffId = context.resources.getIdentifier("ic_nexus_heart_outline", "drawable", pkg)
+
         for (widgetId in appWidgetIds) {
             val views = RemoteViews(pkg, layoutId)
             if (titleId != 0) views.setTextViewText(titleId, title)
@@ -97,17 +110,27 @@ abstract class BaseNexusWidgetProvider(
                 }
             }
             if (playId != 0) {
-                views.setTextViewText(playId, if (isPlaying) "⏸" else "▶")
+                val targetPlayIcon = if (isPlaying) icPauseId else icPlayId
+                if (targetPlayIcon != 0) {
+                    views.setImageViewResource(playId, targetPlayIcon)
+                }
+                views.setContentDescription(playId, if (isPlaying) "Pausar" else "Reproduzir")
                 views.setOnClickPendingIntent(playId, actionPending(NexusPlaybackPlugin.ACTION_TOGGLE, widgetId * 10 + 1))
             }
             if (prevId != 0) {
+                views.setContentDescription(prevId, "Música anterior")
                 views.setOnClickPendingIntent(prevId, actionPending(NexusPlaybackPlugin.ACTION_PREV, widgetId * 10 + 2))
             }
             if (nextId != 0) {
+                views.setContentDescription(nextId, "Próxima música")
                 views.setOnClickPendingIntent(nextId, actionPending(NexusPlaybackPlugin.ACTION_NEXT, widgetId * 10 + 3))
             }
             if (favId != 0) {
-                views.setTextViewText(favId, if (isFav) "♥" else "♡")
+                val targetFavIcon = if (isFav) icFavOnId else icFavOffId
+                if (targetFavIcon != 0) {
+                    views.setImageViewResource(favId, targetFavIcon)
+                }
+                views.setContentDescription(favId, if (isFav) "Remover dos favoritos" else "Favoritar")
                 views.setOnClickPendingIntent(favId, actionPending(NexusPlaybackPlugin.ACTION_LIKE, widgetId * 10 + 4))
             }
             if (progId != 0) {
@@ -139,7 +162,11 @@ abstract class BaseNexusWidgetProvider(
                     views.setInt(rootId, "setBackgroundColor", bgColor)
                 }
                 if (titleId != 0) views.setTextColor(titleId, textColor)
-                if (playId != 0) views.setInt(playId, "setBackgroundColor", accentColor)
+                if (playId != 0) {
+                    val luminance = (0.299 * Color.red(accentColor) + 0.587 * Color.green(accentColor) + 0.114 * Color.blue(accentColor)) / 255.0
+                    val safeIconTint = if (luminance > 0.72) Color.parseColor("#14121D") else accentColor
+                    views.setInt(playId, "setColorFilter", safeIconTint)
+                }
                 if (albumId != 0) views.setViewVisibility(albumId, if (showAlbum && album.isNotBlank()) View.VISIBLE else View.GONE)
                 if (progId != 0) views.setViewVisibility(progId, if (showProgress) View.VISIBLE else View.GONE)
                 if (favId != 0) views.setViewVisibility(favId, if (showFav) View.VISIBLE else View.GONE)

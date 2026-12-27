@@ -1,5 +1,17 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Crosshair, GripVertical, ListMusic, Search, Trash2, X } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowUp,
+  BookmarkPlus,
+  Crosshair,
+  GripVertical,
+  ListMusic,
+  Plus,
+  Search,
+  Shuffle,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { MediaArtwork } from '../NeutralCover';
 import { useNexus } from '../../context/NexusContext';
 import { formatDuration } from '../../utils/classifier';
@@ -15,10 +27,28 @@ interface MobileQueueProps {
 const PAGE_STEP = 40;
 
 export const MobileQueue: React.FC<MobileQueueProps> = ({ open, onClose, palette }) => {
-  const { queue, queueSource, currentMedia, repeat, playItem, removeFromQueue, reorderQueue, clearQueue } = useNexus();
+  const {
+    queue,
+    queueSource,
+    currentMedia,
+    repeat,
+    playItem,
+    removeFromQueue,
+    reorderQueue,
+    clearQueue,
+    queueSlots,
+    activeQueueSlotId,
+    createQueueSlot,
+    switchQueueSlot,
+    deleteQueueSlot,
+    applyFlowModeToQueue,
+    saveQueueAsPlaylist,
+  } = useNexus();
   const [dragIdx, setDragIdx] = useState<number | null>(null);
   const [dropIdx, setDropIdx] = useState<number | null>(null);
   const [filterText, setFilterText] = useState('');
+  const [newSlotOpen, setNewSlotOpen] = useState(false);
+  const [newSlotName, setNewSlotName] = useState('');
   const [visibleLimit, setVisibleLimit] = useState(PAGE_STEP);
   const activeItemRef = useRef<HTMLDivElement | null>(null);
 
@@ -125,14 +155,26 @@ export const MobileQueue: React.FC<MobileQueueProps> = ({ open, onClose, palette
           </div>
           <div className="flex items-center gap-1 shrink-0">
             {queue.length > 0 && (
-              <button
-                type="button"
-                onClick={() => clearQueue()}
-                className="min-h-[36px] px-2.5 rounded-full text-xs font-semibold cursor-pointer"
-                style={{ color: '#FB7185' }}
-              >
-                Limpar
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => void saveQueueAsPlaylist()}
+                  aria-label="Salvar fila atual como playlist"
+                  title="Salvar fila atual como playlist"
+                  className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-full cursor-pointer"
+                  style={{ color: palette.accent, backgroundColor: palette.accentSoft }}
+                >
+                  <BookmarkPlus className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => clearQueue()}
+                  className="min-h-[36px] px-2.5 rounded-full text-xs font-semibold cursor-pointer"
+                  style={{ color: '#FB7185' }}
+                >
+                  Limpar
+                </button>
+              </>
             )}
             <button
               type="button"
@@ -144,6 +186,100 @@ export const MobileQueue: React.FC<MobileQueueProps> = ({ open, onClose, palette
               <X className="w-4 h-4" />
             </button>
           </div>
+        </div>
+
+        <div className="flex flex-col gap-1.5 pb-2" style={{ borderBottom: `1px solid ${palette.borderSubtle}` }}>
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+            {queueSlots.map((slot) => {
+              const isActive = slot.id === activeQueueSlotId;
+              return (
+                <div key={slot.id} className="flex items-center shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => switchQueueSlot(slot.id)}
+                    className="min-h-[32px] px-2.5 rounded-full text-[11px] font-semibold cursor-pointer"
+                    style={{
+                      backgroundColor: isActive ? palette.accentSoft : palette.surface,
+                      border: `1px solid ${isActive ? palette.accent : palette.borderSubtle}`,
+                      color: isActive ? palette.accent : palette.textSecondary,
+                    }}
+                  >
+                    {slot.name}
+                  </button>
+                  {slot.id !== 'main' && (
+                    <button
+                      type="button"
+                      aria-label={`Excluir fila ${slot.name}`}
+                      onClick={() => deleteQueueSlot(slot.id)}
+                      className="min-w-[26px] min-h-[32px] flex items-center justify-center cursor-pointer"
+                      style={{ color: palette.textMuted }}
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+            <button
+              type="button"
+              onClick={() => setNewSlotOpen((v) => !v)}
+              className="min-h-[32px] px-2.5 rounded-full text-[11px] font-medium flex items-center gap-1 shrink-0 cursor-pointer"
+              style={{
+                border: `1px solid ${palette.borderSubtle}`,
+                color: palette.textSecondary,
+              }}
+            >
+              <Plus className="w-3 h-3" />
+              Fila
+            </button>
+            {queue.length > 2 && (
+              <button
+                type="button"
+                onClick={applyFlowModeToQueue}
+                className="ml-auto min-h-[32px] px-2.5 rounded-full text-[11px] font-semibold flex items-center gap-1 shrink-0 cursor-pointer"
+                style={{
+                  backgroundColor: palette.surface,
+                  border: `1px solid ${palette.borderSubtle}`,
+                  color: palette.accent,
+                }}
+              >
+                <Shuffle className="w-3 h-3" />
+                Flow
+              </button>
+            )}
+          </div>
+          {newSlotOpen && (
+            <form
+              className="flex items-center gap-1.5"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!newSlotName.trim()) return;
+                createQueueSlot(newSlotName.trim(), false);
+                setNewSlotName('');
+                setNewSlotOpen(false);
+              }}
+            >
+              <input
+                type="text"
+                value={newSlotName}
+                onChange={(e) => setNewSlotName(e.target.value)}
+                placeholder="Nome da nova fila (ex: Treino)"
+                className="flex-1 h-9 px-3 rounded-full text-xs outline-none"
+                style={{
+                  backgroundColor: palette.surface,
+                  border: `1px solid ${palette.borderSubtle}`,
+                  color: palette.text,
+                }}
+              />
+              <button
+                type="submit"
+                className="h-9 px-3.5 rounded-full text-xs font-semibold cursor-pointer"
+                style={{ backgroundColor: palette.accent, color: palette.accentTextOnPrimary }}
+              >
+                Criar
+              </button>
+            </form>
+          )}
         </div>
 
         {queue.length > 0 && (

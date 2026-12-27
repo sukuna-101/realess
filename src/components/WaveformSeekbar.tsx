@@ -159,7 +159,7 @@ export const WaveformSeekbar: React.FC<WaveformSeekbarProps> = ({
           return (
             <span
               key={idx}
-              className="flex-1 rounded-full transition-colors"
+              className="flex-1 rounded-full"
               style={{
                 height: `${Math.max(14, Math.round(peak * 86))}%`,
                 backgroundColor: active
@@ -176,3 +176,5 @@ export const WaveformSeekbar: React.FC<WaveformSeekbarProps> = ({
     </div>
   );
 };
+
+export const MemoizedWaveformSeekbar = React.memo(WaveformSeekbar);

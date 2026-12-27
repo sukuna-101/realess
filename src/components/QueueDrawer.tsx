@@ -2,12 +2,14 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  BookmarkPlus,
   Crosshair,
   GripVertical,
   ListMusic,
   Play,
   Plus,
   Search,
+  Shuffle,
   Trash2,
   X,
 } from 'lucide-react';
@@ -33,12 +35,21 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({ open, onClose }) => {
     removeFromQueue,
     clearQueue,
     reorderQueue,
+    queueSlots,
+    activeQueueSlotId,
+    createQueueSlot,
+    switchQueueSlot,
+    deleteQueueSlot,
+    applyFlowModeToQueue,
+    saveQueueAsPlaylist,
     setActiveSection,
     openAddContentModal,
   } = useNexus();
   const [dragIdx, setDragIdx] = useState<number | null>(null);
   const [dropIdx, setDropIdx] = useState<number | null>(null);
   const [filterText, setFilterText] = useState('');
+  const [newSlotOpen, setNewSlotOpen] = useState(false);
+  const [newSlotName, setNewSlotName] = useState('');
   const [visibleLimit, setVisibleLimit] = useState(PAGE_STEP);
   const listRef = useRef<HTMLDivElement | null>(null);
   const activeItemRef = useRef<HTMLDivElement | null>(null);
@@ -149,14 +160,31 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({ open, onClose }) => {
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
             {queue.length > 0 && (
-              <button
-                type="button"
-                onClick={clearQueue}
-                className="px-2 py-1 rounded-lg border text-[11px] font-medium hover:opacity-85 cursor-pointer"
-                style={{ borderColor: 'var(--nm-border-subtle)', color: 'var(--nm-error)' }}
-              >
-                Limpar
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => void saveQueueAsPlaylist()}
+                  title="Salvar fila atual como playlist"
+                  aria-label="Salvar fila atual como playlist"
+                  className="min-w-[32px] min-h-[32px] px-2 rounded-lg border text-[11px] font-medium flex items-center gap-1 hover:opacity-85 cursor-pointer"
+                  style={{
+                    borderColor: 'var(--nm-border-subtle)',
+                    backgroundColor: 'var(--nm-surface-muted)',
+                    color: 'var(--nm-text)',
+                  }}
+                >
+                  <BookmarkPlus className="w-3.5 h-3.5" style={{ color: 'var(--nm-accent-bright)' }} />
+                  <span className="hidden lg:inline">Salvar</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={clearQueue}
+                  className="px-2 py-1 rounded-lg border text-[11px] font-medium hover:opacity-85 cursor-pointer"
+                  style={{ borderColor: 'var(--nm-border-subtle)', color: 'var(--nm-error)' }}
+                >
+                  Limpar
+                </button>
+              </>
             )}
             <button
               type="button"
@@ -168,6 +196,103 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({ open, onClose }) => {
               <X className="w-4 h-4" />
             </button>
           </div>
+        </div>
+
+        {/* Multi-Queue switcher & non-destructive Flow Mode */}
+        <div className="flex flex-col gap-1.5 pb-2 border-b" style={{ borderColor: 'var(--nm-border-subtle)' }}>
+          <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
+            {queueSlots.map((slot) => {
+              const isActive = slot.id === activeQueueSlotId;
+              return (
+                <div key={slot.id} className="flex items-center shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => switchQueueSlot(slot.id)}
+                    className="px-2 py-1 rounded-md border text-[10.5px] font-medium cursor-pointer transition-colors"
+                    style={{
+                      backgroundColor: isActive ? 'var(--nm-accent-soft)' : 'var(--nm-surface-muted)',
+                      borderColor: isActive ? 'var(--nm-accent)' : 'var(--nm-border-subtle)',
+                      color: isActive ? 'var(--nm-accent-bright)' : 'var(--nm-text-secondary)',
+                    }}
+                  >
+                    {slot.name}
+                  </button>
+                  {slot.id !== 'main' && (
+                    <button
+                      type="button"
+                      aria-label={`Excluir fila ${slot.name}`}
+                      onClick={() => deleteQueueSlot(slot.id)}
+                      className="ml-0.5 p-0.5 rounded hover:opacity-80 cursor-pointer"
+                      style={{ color: 'var(--nm-text-muted)' }}
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+            <button
+              type="button"
+              onClick={() => setNewSlotOpen((v) => !v)}
+              className="px-1.5 py-1 rounded-md border text-[10.5px] flex items-center gap-0.5 shrink-0 cursor-pointer hover:opacity-85"
+              style={{
+                borderColor: 'var(--nm-border-subtle)',
+                color: 'var(--nm-text-secondary)',
+              }}
+              title="Criar fila independente"
+            >
+              <Plus className="w-3 h-3" />
+              Fila
+            </button>
+            {queue.length > 2 && (
+              <button
+                type="button"
+                onClick={applyFlowModeToQueue}
+                className="ml-auto px-2 py-1 rounded-md border text-[10.5px] font-medium flex items-center gap-1 shrink-0 cursor-pointer hover:opacity-85"
+                style={{
+                  borderColor: 'var(--nm-border-subtle)',
+                  backgroundColor: 'var(--nm-surface-muted)',
+                  color: 'var(--nm-accent-bright)',
+                }}
+                title="Reorganizar a fila atual com Flow Mode sem alterar a playlist original"
+              >
+                <Shuffle className="w-3 h-3" />
+                Flow
+              </button>
+            )}
+          </div>
+          {newSlotOpen && (
+            <form
+              className="flex items-center gap-1.5"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!newSlotName.trim()) return;
+                createQueueSlot(newSlotName.trim(), false);
+                setNewSlotName('');
+                setNewSlotOpen(false);
+              }}
+            >
+              <input
+                type="text"
+                value={newSlotName}
+                onChange={(e) => setNewSlotName(e.target.value)}
+                placeholder="Nome da nova fila (ex: Treino)"
+                className="flex-1 h-7 px-2 rounded-md border text-[11px] outline-none"
+                style={{
+                  backgroundColor: 'var(--nm-surface-muted)',
+                  borderColor: 'var(--nm-border-subtle)',
+                  color: 'var(--nm-text)',
+                }}
+              />
+              <button
+                type="submit"
+                className="h-7 px-2.5 rounded-md text-[11px] font-semibold cursor-pointer"
+                style={{ backgroundColor: 'var(--nm-accent)', color: 'var(--nm-accent-btn-text)' }}
+              >
+                Criar
+              </button>
+            </form>
+          )}
         </div>
 
         {queue.length > 0 && (

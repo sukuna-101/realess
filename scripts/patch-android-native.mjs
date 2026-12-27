@@ -287,6 +287,8 @@ if (fs.existsSync(manifestPath)) {
       ['android:hardwareAccelerated', 'true'],
       ['android:largeHeap', 'true'],
       ['android:requestLegacyExternalStorage', 'true'],
+      ['android:allowBackup', 'false'],
+      ['android:usesCleartextTraffic', 'false'],
     ];
     for (const [attr, val] of desiredAttrs) {
       if (!appTag.includes(attr)) {
@@ -467,6 +469,21 @@ if (fs.existsSync(manifestPath)) {
     const stringsText = fs.readFileSync(stringsPath, 'utf8');
     for (const [, name] of xml.matchAll(/@string\/([a-zA-Z0-9_]+)/g)) {
       if (!stringsText.includes(`name="${name}"`)) missingRefs.push(`@string/${name}`);
+    }
+  }
+  const requiredVectorDrawables = [
+    'ic_nexus_prev',
+    'ic_nexus_play',
+    'ic_nexus_pause',
+    'ic_nexus_play_dark',
+    'ic_nexus_pause_dark',
+    'ic_nexus_next',
+    'ic_nexus_heart_outline',
+    'ic_nexus_heart_filled',
+  ];
+  for (const name of requiredVectorDrawables) {
+    if (!fs.existsSync(path.join(drawableDir, `${name}.xml`))) {
+      missingRefs.push(`runtime @drawable/${name}`);
     }
   }
   if (missingRefs.length > 0) {

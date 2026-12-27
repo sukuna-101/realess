@@ -807,6 +807,36 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
                   ))}
                 </div>
               </div>
+
+              <div className="flex flex-col gap-2 pt-2 border-t" style={{ borderColor: palette.borderSubtle }}>
+                <p className="text-xs font-bold uppercase tracking-wider" style={{ color: palette.textSecondary }}>
+                  Notificações de Biblioteca
+                </p>
+                <label className="flex items-center justify-between min-h-[38px] text-xs cursor-pointer">
+                  <span>Avisar ao importar novas músicas</span>
+                  <input
+                    type="checkbox"
+                    checked={settings.notifyOnImport}
+                    onChange={(e) => updateSettings({ notifyOnImport: e.target.checked })}
+                  />
+                </label>
+                <label className="flex items-center justify-between min-h-[38px] text-xs cursor-pointer">
+                  <span>Avisar verificações manuais sem mudanças</span>
+                  <input
+                    type="checkbox"
+                    checked={settings.notifyOnScanVerify ?? false}
+                    onChange={(e) => updateSettings({ notifyOnScanVerify: e.target.checked })}
+                  />
+                </label>
+                <label className="flex items-center justify-between min-h-[38px] text-xs cursor-pointer">
+                  <span>Apenas operações demoradas / lotes grandes</span>
+                  <input
+                    type="checkbox"
+                    checked={settings.notifyOnlyLongOps ?? true}
+                    onChange={(e) => updateSettings({ notifyOnlyLongOps: e.target.checked })}
+                  />
+                </label>
+              </div>
             </div>
 
             <div

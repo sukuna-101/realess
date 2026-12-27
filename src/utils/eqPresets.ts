@@ -104,6 +104,9 @@ export const DEFAULT_EQ_PRESETS: EqPreset[] = [
   { id: 'studio-flat', name: 'Estúdio Referência', gains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], preamp: 0 },
   { id: 'auditorio', name: 'Auditório Vivo', gains: [2, 3, 2, 1, 0, 1, 3, 4, 3, 2], preamp: -1.5 },
   { id: 'nocturne-dark', name: 'Nocturne Velvet', gains: [5, 4, 2, 1, -1, 0, 2, 3, 4, 2], preamp: -2 },
+  { id: 'deep-bass', name: 'Deep Bass', gains: [9, 8, 6, 2, -1, -1, 0, 1, 2, 2], preamp: -4.5 },
+  { id: 'focus', name: 'Focus', gains: [-2, -1, 0, 2, 3, 3, 2, 0, -1, -2], preamp: -1 },
+  { id: 'gaming', name: 'Gaming', gains: [5, 4, 1, 0, 1, 3, 5, 6, 5, 3], preamp: -3 },
 ];
 
 export const AUDIO_OUTPUT_PROFILES: {

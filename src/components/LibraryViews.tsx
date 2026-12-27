@@ -44,6 +44,7 @@ import { describeSmartPlaylistRules } from '../utils/smartPlaylists';
 import { EmptyState } from './EmptyState';
 import { MusicHubView } from './MusicHubView';
 import { MediaArtwork } from './NeutralCover';
+import { NexusMixDiscoveryBar } from './NexusMixDiscoveryBar';
 import { PlaylistMosaicCover } from './PlaylistMosaicCover';
 import { VirtualList } from './VirtualList';
 
@@ -594,6 +595,8 @@ const StandardLibraryViews: React.FC<{ section: NavSection }> = ({ section }) =>
             </button>
           </div>
         </div>
+
+        <NexusMixDiscoveryBar />
 
         <form
           onSubmit={(e) => {

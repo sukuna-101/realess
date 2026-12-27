@@ -199,19 +199,51 @@ export interface MediaItem {
   attachedDocumentIds?: string[];
   thumbnailUrl?: string;
   metadataInferred?: boolean;
+  composer?: string;
+  rating?: number; // 0..5 stars
+  tags?: string[];
+  replayGainDb?: number;
+  replayGainAlbumDb?: number;
+  replayGainPeak?: number;
 }
 
 export interface SmartPlaylistRules {
   favoriteOnly?: boolean;
   recentAddedDays?: number;
+  notPlayedInDays?: number;
+  excludeRecentPlayedDays?: number;
   minPlayCount?: number;
+  maxPlayCount?: number;
   neverPlayedOnly?: boolean;
   hasLyricsOnly?: boolean;
+  missingCoverOnly?: boolean;
+  incompleteMetadataOnly?: boolean;
   genre?: string;
   artist?: string;
+  album?: string;
+  yearFrom?: number;
+  yearTo?: number;
+  minRating?: number;
+  tags?: string[];
   minDurationSec?: number;
-  sortBy?: 'recent' | 'most-played' | 'title' | 'duration';
+  maxDurationSec?: number;
+  prioritizeFavorites?: boolean;
+  balancedFlow?: boolean;
+  shuffle?: boolean;
+  sortBy?: 'recent' | 'most-played' | 'least-played' | 'title' | 'duration' | 'rating';
   limit?: number;
+}
+
+export interface NamedQueueSlot {
+  id: string;
+  name: string;
+  trackIds: string[];
+  currentTrackId?: string;
+  positionSec: number;
+  shuffle: boolean;
+  repeat: RepeatMode;
+  sourceLabel?: string;
+  updatedAt: number;
 }
 
 export interface Playlist {
@@ -443,6 +475,8 @@ export interface AppSettings {
   scanMinSizeKb: number;
   hiddenFolders: string[];
   notifyOnImport: boolean;
+  notifyOnScanVerify?: boolean;
+  notifyOnlyLongOps?: boolean;
   notifyOnDownload: boolean;
   notifyOnPlayback: boolean;
   autoOrganizeByMetadata: boolean;
@@ -483,6 +517,10 @@ export interface AppSettings {
   wallpaperOpacity?: number; // 0..100
   wallpaperBlurPx?: number; // 0..24
   desktopWallpaperEnabled?: boolean;
+  lowPowerMode?: boolean;
+  animationLevel?: 'full' | 'reduced' | 'off';
+  replayGainMode?: 'off' | 'track' | 'album';
+  discoveryEnabled?: boolean;
 }
 
 export type ImportBatchStatus =

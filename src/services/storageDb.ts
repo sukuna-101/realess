@@ -99,6 +99,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   scanMinSizeKb: 50,
   hiddenFolders: [],
   notifyOnImport: true,
+  notifyOnScanVerify: false,
+  notifyOnlyLongOps: true,
   notifyOnDownload: true,
   notifyOnPlayback: false,
   autoOrganizeByMetadata: true,
@@ -141,6 +143,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
   wallpaperBlurPx: 6,
   desktopWallpaperEnabled: true,
   autoBackgroundVideoAudio: true,
+  lowPowerMode: false,
+  animationLevel: 'full',
+  replayGainMode: 'off',
+  discoveryEnabled: true,
 };
 
 export const DEFAULT_EQ_STATE: EqState = {

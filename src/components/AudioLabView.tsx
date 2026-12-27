@@ -79,6 +79,10 @@ export const AudioLabView: React.FC = () => {
     prevTrack,
     settings,
     updateSettings,
+    abRepeat,
+    setAbPointA,
+    setAbPointB,
+    clearAbRepeat,
     pushToast,
     registerBackHandler,
   } = useNexus();
@@ -591,6 +595,76 @@ export const AudioLabView: React.FC = () => {
                   <span className="w-4 h-4 rounded-full bg-white block" />
                 </button>
               </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-3 border-t" style={{ borderColor: 'var(--nm-border-subtle)' }}>
+              <div className="rounded-lg border p-3 flex flex-col gap-2" style={{ borderColor: 'var(--nm-border-subtle)', backgroundColor: 'var(--nm-surface-muted)' }}>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold" style={{ color: 'var(--nm-text)' }}>Repetição A-B (Trecho)</span>
+                  {(abRepeat.pointA !== null || abRepeat.pointB !== null) && (
+                    <span className="text-[10.5px] font-mono-tabular" style={{ color: 'var(--nm-accent-bright)' }}>
+                      {abRepeat.pointA !== null ? formatDuration(abRepeat.pointA) : '--:--'} → {abRepeat.pointB !== null ? formatDuration(abRepeat.pointB) : '--:--'}
+                    </span>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={!currentMedia}
+                    onClick={() => setAbPointA()}
+                    className="px-2.5 py-1.5 rounded-md border text-[11px] font-medium cursor-pointer disabled:opacity-40"
+                    style={{
+                      borderColor: abRepeat.pointA !== null ? 'var(--nm-accent)' : 'var(--nm-border-subtle)',
+                      color: abRepeat.pointA !== null ? 'var(--nm-accent-bright)' : 'var(--nm-text)',
+                    }}
+                  >
+                    Marcar A
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!currentMedia}
+                    onClick={() => setAbPointB()}
+                    className="px-2.5 py-1.5 rounded-md border text-[11px] font-medium cursor-pointer disabled:opacity-40"
+                    style={{
+                      borderColor: abRepeat.pointB !== null ? 'var(--nm-accent)' : 'var(--nm-border-subtle)',
+                      color: abRepeat.pointB !== null ? 'var(--nm-accent-bright)' : 'var(--nm-text)',
+                    }}
+                  >
+                    Marcar B
+                  </button>
+                  <button
+                    type="button"
+                    disabled={abRepeat.pointA === null && abRepeat.pointB === null}
+                    onClick={clearAbRepeat}
+                    className="px-2.5 py-1.5 rounded-md border text-[11px] cursor-pointer disabled:opacity-40"
+                    style={{ borderColor: 'var(--nm-border-subtle)', color: 'var(--nm-text-secondary)' }}
+                  >
+                    Limpar
+                  </button>
+                </div>
+              </div>
+
+              <label className="rounded-lg border p-3 flex flex-col gap-2" style={{ borderColor: 'var(--nm-border-subtle)', backgroundColor: 'var(--nm-surface-muted)' }}>
+                <span className="text-xs font-semibold" style={{ color: 'var(--nm-text)' }}>Normalização ReplayGain</span>
+                <select
+                  aria-label="Modo ReplayGain"
+                  value={settings.replayGainMode || 'off'}
+                  onChange={(e) => updateSettings({ replayGainMode: e.target.value as 'off' | 'track' | 'album' })}
+                  className="px-2.5 py-1.5 rounded-md border text-xs outline-none"
+                  style={{
+                    backgroundColor: 'var(--nm-surface)',
+                    borderColor: 'var(--nm-border-subtle)',
+                    color: 'var(--nm-text)',
+                  }}
+                >
+                  <option value="off">Desativado</option>
+                  <option value="track">Por faixa (com proteção de pico)</option>
+                  <option value="album">Por álbum (preserva dinâmica)</option>
+                </select>
+                <span className="text-[10.5px]" style={{ color: 'var(--nm-text-muted)' }}>
+                  Atua quando o arquivo possui metadados ReplayGain.
+                </span>
+              </label>
             </div>
           </section>
 

@@ -79,14 +79,15 @@
                     android:textSize="11sp" />
             </LinearLayout>
 
-            <TextView
+            <ImageView
                 android:id="@+id/nexus_widget_fav"
                 android:layout_width="36dp"
                 android:layout_height="36dp"
-                android:gravity="center"
-                android:text="♡"
-                android:textColor="#FF4D6D"
-                android:textSize="18sp" />
+                android:background="@drawable/nexus_widget_btn_ghost"
+                android:contentDescription="Favoritar"
+                android:padding="8dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_nexus_heart_outline" />
         </LinearLayout>
 
         <ProgressBar
@@ -116,36 +117,37 @@
                 android:textColor="#CFC9DA"
                 android:textSize="11sp" />
 
-            <TextView
+            <ImageView
                 android:id="@+id/nexus_widget_prev"
                 android:layout_width="38dp"
                 android:layout_height="38dp"
-                android:gravity="center"
-                android:text="⏮"
-                android:textColor="#FFFFFF"
-                android:textSize="16sp" />
+                android:background="@drawable/nexus_widget_btn_ghost"
+                android:contentDescription="Música anterior"
+                android:padding="8dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_nexus_prev" />
 
-            <TextView
+            <ImageView
                 android:id="@+id/nexus_widget_status"
-                android:layout_width="42dp"
-                android:layout_height="42dp"
-                android:layout_marginStart="6dp"
-                android:layout_marginEnd="6dp"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:layout_marginStart="8dp"
+                android:layout_marginEnd="8dp"
                 android:background="@drawable/nexus_widget_btn_accent"
-                android:gravity="center"
-                android:text="▶"
-                android:textColor="#FFFFFF"
-                android:textSize="16sp"
-                android:textStyle="bold" />
+                android:contentDescription="Reproduzir ou pausar"
+                android:padding="10dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_nexus_play_dark" />
 
-            <TextView
+            <ImageView
                 android:id="@+id/nexus_widget_next"
                 android:layout_width="38dp"
                 android:layout_height="38dp"
-                android:gravity="center"
-                android:text="⏭"
-                android:textColor="#FFFFFF"
-                android:textSize="16sp" />
+                android:background="@drawable/nexus_widget_btn_ghost"
+                android:contentDescription="Próxima música"
+                android:padding="8dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_nexus_next" />
         </LinearLayout>
     </LinearLayout>
 </FrameLayout>

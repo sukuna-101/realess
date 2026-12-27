@@ -406,6 +406,7 @@ export const ExpandedPlayerModal: React.FC<ExpandedPlayerModalProps> = ({ onOpen
                   isPlaying={isPlaying}
                   accentColor={accentHex}
                   size={focusMode ? 308 : 268}
+                  playbackRate={settings.playbackSpeed || 1}
                   disabled={!currentMedia}
                   onSeek={seekTo}
                   onCenterTap={() => void togglePlay()}

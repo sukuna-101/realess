@@ -58,6 +58,74 @@ const FLOAT_MODE_SIZES = {
 const VALID_FLOAT_MODES = new Set(['compact', 'expanded', 'immersive']);
 const VALID_AUTO_OPEN_MODES = new Set(['off', 'minimized', 'background', 'always']);
 const VALID_FLOAT_THEMES = new Set(['dark-romance', 'obsidian', 'purple-night', 'graphite']);
+const VALID_MEDIA_ACTIONS = new Set([
+  'play',
+  'pause',
+  'toggle',
+  'next',
+  'prev',
+  'seek',
+  'volume',
+  'favorite',
+  'shuffle',
+  'repeat',
+  'stop',
+]);
+const VALID_REPEAT_MODES = new Set(['off', 'all', 'one']);
+
+function isSameAppOrigin(rawUrl) {
+  if (!rawUrl || !appBaseUrl) return false;
+  try {
+    return new URL(rawUrl).origin === new URL(appBaseUrl).origin;
+  } catch {
+    return false;
+  }
+}
+
+function isSafeExternalHttpUrl(rawUrl) {
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+function sanitizePlaybackState(partial, base = latestPlaybackState) {
+  if (!partial || typeof partial !== 'object') return base;
+  const next = { ...base };
+  if (typeof partial.title === 'string') next.title = partial.title.slice(0, 200);
+  if (typeof partial.artist === 'string') next.artist = partial.artist.slice(0, 200);
+  if (typeof partial.album === 'string') next.album = partial.album.slice(0, 200);
+  if (typeof partial.coverUrl === 'string') {
+    const raw = partial.coverUrl.trim();
+    if (
+      !raw ||
+      raw.startsWith('blob:') ||
+      raw.startsWith('data:image/') ||
+      raw.startsWith('/') ||
+      isSafeExternalHttpUrl(raw)
+    ) {
+      next.coverUrl = raw.slice(0, 2048);
+    }
+  }
+  if (typeof partial.isPlaying === 'boolean') next.isPlaying = partial.isPlaying;
+  if (typeof partial.isFavorite === 'boolean') next.isFavorite = partial.isFavorite;
+  if (typeof partial.shuffle === 'boolean') next.shuffle = partial.shuffle;
+  if (typeof partial.repeat === 'string' && VALID_REPEAT_MODES.has(partial.repeat)) {
+    next.repeat = partial.repeat;
+  }
+  if (typeof partial.volume === 'number' && Number.isFinite(partial.volume)) {
+    next.volume = Math.max(0, Math.min(1, partial.volume));
+  }
+  if (typeof partial.positionSec === 'number' && Number.isFinite(partial.positionSec)) {
+    next.positionSec = Math.max(0, partial.positionSec);
+  }
+  if (typeof partial.durationSec === 'number' && Number.isFinite(partial.durationSec)) {
+    next.durationSec = Math.max(0, partial.durationSec);
+  }
+  return next;
+}
 
 let miniManuallyClosed = false;
 
@@ -229,40 +297,62 @@ function resolveSafeDistFile(urlPath) {
   try {
     clean = decodeURIComponent((urlPath || '/').split('?')[0]);
   } catch {
-    return null;
+    return { status: 400, filePath: null };
+  }
+  if (clean.includes('\0')) {
+    return { status: 403, filePath: null };
   }
   const rel = clean === '/' ? 'index.html' : clean.replace(/^\/+/, '');
   const full = path.resolve(DIST_DIR, rel);
   const safePrefix = DIST_DIR.endsWith(path.sep) ? DIST_DIR : `${DIST_DIR}${path.sep}`;
   if (full !== DIST_DIR && !full.startsWith(safePrefix)) {
-    return path.join(DIST_DIR, 'index.html');
+    return { status: 403, filePath: null };
   }
   if (fs.existsSync(full) && fs.statSync(full).isFile()) {
-    return full;
+    return { status: 200, filePath: full };
   }
   if (!path.extname(rel)) {
-    return path.join(DIST_DIR, 'index.html');
+    return { status: 200, filePath: path.join(DIST_DIR, 'index.html') };
   }
-  return null;
+  return { status: 404, filePath: null };
 }
 
 function startStaticServer() {
   return new Promise((resolve, reject) => {
     const srv = http.createServer((req, res) => {
       try {
-        const filePath = resolveSafeDistFile(req.url || '/');
-        if (!filePath) {
-          res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-          res.end('Not Found');
+        const method = String(req.method || 'GET').toUpperCase();
+        if (method !== 'GET' && method !== 'HEAD') {
+          res.writeHead(405, {
+            'Content-Type': 'text/plain; charset=utf-8',
+            Allow: 'GET, HEAD',
+          });
+          res.end('Method Not Allowed');
           return;
         }
+        const resolved = resolveSafeDistFile(req.url || '/');
+        if (!resolved.filePath) {
+          res.writeHead(resolved.status, {
+            'Content-Type': 'text/plain; charset=utf-8',
+            'X-Content-Type-Options': 'nosniff',
+          });
+          res.end(resolved.status === 403 ? 'Forbidden' : resolved.status === 400 ? 'Bad Request' : 'Not Found');
+          return;
+        }
+        const filePath = resolved.filePath;
         const ext = path.extname(filePath).toLowerCase();
         res.writeHead(200, {
           'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
           'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=3600',
           'X-Content-Type-Options': 'nosniff',
+          'X-Frame-Options': 'DENY',
+          'Cross-Origin-Resource-Policy': 'same-origin',
           'Referrer-Policy': 'no-referrer',
         });
+        if (method === 'HEAD') {
+          res.end();
+          return;
+        }
         fs.createReadStream(filePath).pipe(res);
       } catch {
         res.writeHead(500);
@@ -383,16 +473,18 @@ function createMiniPlayerWindow(opts = {}) {
   win.on('resized', persistMiniBounds);
 
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:\/\//i.test(url) && !url.startsWith(appBaseUrl)) {
+    if (isSafeExternalHttpUrl(url) && !isSameAppOrigin(url)) {
       void shell.openExternal(url);
     }
     return { action: 'deny' };
   });
 
   win.webContents.on('will-navigate', (event, url) => {
-    if (/^https?:\/\//i.test(url) && !url.startsWith(appBaseUrl)) {
+    if (!isSameAppOrigin(url)) {
       event.preventDefault();
-      void shell.openExternal(url);
+      if (isSafeExternalHttpUrl(url)) {
+        void shell.openExternal(url);
+      }
     }
   });
 
@@ -586,7 +678,7 @@ function registerIpcHandlers() {
     if (!state || typeof state !== 'object') return;
     const wasPlaying = latestPlaybackState.isPlaying;
     const prevTitle = latestPlaybackState.title;
-    latestPlaybackState = { ...latestPlaybackState, ...state };
+    latestPlaybackState = sanitizePlaybackState(state, latestPlaybackState);
     if (miniWindow && !miniWindow.isDestroyed()) {
       miniWindow.webContents.send('nexus:playback-state', latestPlaybackState);
     }
@@ -600,8 +692,16 @@ function registerIpcHandlers() {
   });
 
   ipcMain.on('nexus:media-action', (_evt, payload) => {
-    if (!payload || !payload.action) return;
-    sendActionToMain(payload.action, payload.value);
+    if (!payload || typeof payload.action !== 'string' || !VALID_MEDIA_ACTIONS.has(payload.action)) return;
+    const safeVal =
+      typeof payload.value === 'number' && Number.isFinite(payload.value)
+        ? payload.value
+        : typeof payload.value === 'boolean'
+          ? payload.value
+          : typeof payload.value === 'string'
+            ? payload.value.slice(0, 64)
+            : undefined;
+    sendActionToMain(payload.action, safeVal);
   });
 }
 
@@ -699,17 +799,21 @@ function createMainWindow() {
   });
 
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:\/\//i.test(url) && !url.startsWith(appBaseUrl)) {
-      void shell.openExternal(url);
-      return { action: 'deny' };
+    if (isSameAppOrigin(url)) {
+      return { action: 'allow' };
     }
-    return { action: 'allow' };
+    if (isSafeExternalHttpUrl(url)) {
+      void shell.openExternal(url);
+    }
+    return { action: 'deny' };
   });
 
   win.webContents.on('will-navigate', (event, url) => {
-    if (/^https?:\/\//i.test(url) && !url.startsWith(appBaseUrl)) {
+    if (!isSameAppOrigin(url)) {
       event.preventDefault();
-      void shell.openExternal(url);
+      if (isSafeExternalHttpUrl(url)) {
+        void shell.openExternal(url);
+      }
     }
   });
 

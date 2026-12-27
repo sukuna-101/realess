@@ -262,6 +262,7 @@ export const MobileExpandedPlayer: React.FC<MobileExpandedPlayerProps> = ({
             isPlaying={isPlaying}
             accentColor="#8B5CF6"
             size={260}
+            playbackRate={settings.playbackSpeed || 1}
             disabled={!currentMedia}
             onSeek={seekTo}
             onCenterTap={() => void togglePlay()}
@@ -280,6 +281,7 @@ export const MobileExpandedPlayer: React.FC<MobileExpandedPlayerProps> = ({
           isPlaying={isPlaying}
           accentColor={dynamicAccent}
           size={252}
+          playbackRate={settings.playbackSpeed || 1}
           disabled={!currentMedia}
           onSeek={seekTo}
           onCenterTap={() => void togglePlay()}
@@ -482,7 +484,7 @@ export const MobileExpandedPlayer: React.FC<MobileExpandedPlayerProps> = ({
 
         {/* Tab 1: Música Showcase */}
         {tab === 'musica' ? (
-          <div className="flex-1 min-h-0 flex flex-col justify-between py-1.5 gap-2.5">
+          <div key="musica-tab" className="flex-1 min-h-0 flex flex-col justify-between py-1.5 gap-2.5 nm-tab-fade">
             {/* Artwork Stage (Vinyl Dial / Classic Square / Aura / Minimal) */}
             <div
               onTouchStart={handleTouchStart}
@@ -852,7 +854,7 @@ export const MobileExpandedPlayer: React.FC<MobileExpandedPlayerProps> = ({
           </div>
         ) : (
           /* Tab 2: Synced Lyrics Stage */
-          <div className="flex-1 min-h-0 flex flex-col justify-between py-2 gap-3 overflow-y-auto">
+          <div key="letra-tab" className="flex-1 min-h-0 flex flex-col justify-between py-2 gap-3 overflow-y-auto nm-tab-fade">
             {currentMedia ? (
               <div className="flex-1 min-h-0 overflow-y-auto">
                 <div className="mb-3 text-center">

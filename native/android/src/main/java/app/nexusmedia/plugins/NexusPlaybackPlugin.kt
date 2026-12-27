@@ -366,6 +366,19 @@ class NexusPlaybackForegroundService : Service() {
                     override fun onStop() {
                         NexusPlaybackPlugin.dispatchMediaAction("pause")
                     }
+
+                    override fun onCustomAction(action: String?, extras: android.os.Bundle?) {
+                        if (action == NexusPlaybackPlugin.ACTION_LIKE) {
+                            val prefs = getSharedPreferences(NexusPlaybackPlugin.PREFS_WIDGET, Context.MODE_PRIVATE)
+                            val fav = !lastIsFavorite
+                            lastIsFavorite = fav
+                            prefs.edit().putBoolean(NexusPlaybackPlugin.KEY_IS_FAVORITE, fav).apply()
+                            NexusPlaybackPlugin.dispatchMediaAction("like")
+                            updatePlaybackStateOnly()
+                            publishNotification()
+                            NexusPlaybackPlugin.refreshAllWidgets(this@NexusPlaybackForegroundService)
+                        }
+                    }
                 })
                 isActive = true
             }
@@ -426,23 +439,40 @@ class NexusPlaybackForegroundService : Service() {
     private fun updatePlaybackStateOnly() {
         val session = mediaSession ?: return
         try {
-            val state = if (lastIsPlaying) PlaybackStateCompat.STATE_PLAYING else PlaybackStateCompat.STATE_PAUSED
-            val actions = PlaybackStateCompat.ACTION_PLAY or
-                PlaybackStateCompat.ACTION_PAUSE or
-                PlaybackStateCompat.ACTION_PLAY_PAUSE or
-                PlaybackStateCompat.ACTION_SKIP_TO_NEXT or
-                PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS or
-                PlaybackStateCompat.ACTION_SEEK_TO or
-                PlaybackStateCompat.ACTION_STOP
-            session.setPlaybackState(
-                PlaybackStateCompat.Builder()
-                    .setActions(actions)
-                    .setState(state, (lastPositionSec * 1000).toLong(), if (lastIsPlaying) 1.0f else 0.0f)
-                    .build()
-            )
+            session.setPlaybackState(buildPlaybackState())
         } catch (_: Exception) {
             // ignore
         }
+    }
+
+    private fun resolveDrawable(name: String, fallbackRes: Int): Int {
+        val id = resources.getIdentifier(name, "drawable", packageName)
+        return if (id != 0) id else fallbackRes
+    }
+
+    private fun buildPlaybackState(): PlaybackStateCompat {
+        val state = if (lastIsPlaying) PlaybackStateCompat.STATE_PLAYING else PlaybackStateCompat.STATE_PAUSED
+        val actions = PlaybackStateCompat.ACTION_PLAY or
+            PlaybackStateCompat.ACTION_PAUSE or
+            PlaybackStateCompat.ACTION_PLAY_PAUSE or
+            PlaybackStateCompat.ACTION_SKIP_TO_NEXT or
+            PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS or
+            PlaybackStateCompat.ACTION_SEEK_TO or
+            PlaybackStateCompat.ACTION_STOP
+        val favIcon = resolveDrawable(
+            if (lastIsFavorite) "ic_nexus_heart_filled" else "ic_nexus_heart_outline",
+            if (lastIsFavorite) android.R.drawable.btn_star_big_on else android.R.drawable.btn_star_big_off
+        )
+        val likeAction = PlaybackStateCompat.CustomAction.Builder(
+            NexusPlaybackPlugin.ACTION_LIKE,
+            if (lastIsFavorite) "Descurtir" else "Curtir",
+            favIcon
+        ).build()
+        return PlaybackStateCompat.Builder()
+            .setActions(actions)
+            .addCustomAction(likeAction)
+            .setState(state, (lastPositionSec * 1000).toLong(), if (lastIsPlaying) 1.0f else 0.0f)
+            .build()
     }
 
     private fun loadArtworkAsync(rawUrl: String) {
@@ -617,24 +647,11 @@ class NexusPlaybackForegroundService : Service() {
             }
             lastArtwork?.let {
                 metaBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, it)
+                metaBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_ART, it)
                 metaBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_DISPLAY_ICON, it)
             }
             session.setMetadata(metaBuilder.build())
-
-            val state = if (lastIsPlaying) PlaybackStateCompat.STATE_PLAYING else PlaybackStateCompat.STATE_PAUSED
-            val actions = PlaybackStateCompat.ACTION_PLAY or
-                PlaybackStateCompat.ACTION_PAUSE or
-                PlaybackStateCompat.ACTION_PLAY_PAUSE or
-                PlaybackStateCompat.ACTION_SKIP_TO_NEXT or
-                PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS or
-                PlaybackStateCompat.ACTION_SEEK_TO or
-                PlaybackStateCompat.ACTION_STOP
-            session.setPlaybackState(
-                PlaybackStateCompat.Builder()
-                    .setActions(actions)
-                    .setState(state, (lastPositionSec * 1000).toLong(), if (lastIsPlaying) 1.0f else 0.0f)
-                    .build()
-            )
+            session.setPlaybackState(buildPlaybackState())
         } catch (_: Exception) {
             // ignore
         }
@@ -706,8 +723,23 @@ class NexusPlaybackForegroundService : Service() {
             PendingIntent.getActivity(this, 0, it, pendingFlags)
         }
 
+        val smallIcon = resolveDrawable(
+            if (lastIsPlaying) "ic_nexus_play" else "ic_nexus_pause",
+            if (lastIsPlaying) android.R.drawable.ic_media_play else android.R.drawable.ic_media_pause
+        )
+        val prevIcon = resolveDrawable("ic_nexus_prev", android.R.drawable.ic_media_previous)
+        val toggleIcon = resolveDrawable(
+            if (lastIsPlaying) "ic_nexus_pause" else "ic_nexus_play",
+            if (lastIsPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
+        )
+        val nextIcon = resolveDrawable("ic_nexus_next", android.R.drawable.ic_media_next)
+        val favIcon = resolveDrawable(
+            if (lastIsFavorite) "ic_nexus_heart_filled" else "ic_nexus_heart_outline",
+            if (lastIsFavorite) android.R.drawable.btn_star_big_on else android.R.drawable.btn_star_big_off
+        )
+
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(if (lastIsPlaying) android.R.drawable.ic_media_play else android.R.drawable.ic_media_pause)
+            .setSmallIcon(smallIcon)
             .setContentTitle(lastTitle)
             .setContentText(
                 when {
@@ -726,22 +758,22 @@ class NexusPlaybackForegroundService : Service() {
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .addAction(
-                android.R.drawable.ic_media_previous,
+                prevIcon,
                 "Anterior",
                 actionPendingIntent(NexusPlaybackPlugin.ACTION_PREV, 101)
             )
             .addAction(
-                if (lastIsPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
+                toggleIcon,
                 if (lastIsPlaying) "Pausar" else "Reproduzir",
                 actionPendingIntent(NexusPlaybackPlugin.ACTION_TOGGLE, 102)
             )
             .addAction(
-                android.R.drawable.ic_media_next,
+                nextIcon,
                 "Próxima",
                 actionPendingIntent(NexusPlaybackPlugin.ACTION_NEXT, 103)
             )
             .addAction(
-                if (lastIsFavorite) android.R.drawable.btn_star_big_on else android.R.drawable.btn_star_big_off,
+                favIcon,
                 if (lastIsFavorite) "Descurtir" else "Curtir",
                 actionPendingIntent(NexusPlaybackPlugin.ACTION_LIKE, 104)
             )

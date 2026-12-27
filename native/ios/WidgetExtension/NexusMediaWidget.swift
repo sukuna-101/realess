@@ -149,6 +149,24 @@ struct NexusMediaWidgetEntryView: View {
                     if family != .systemSmall {
                         ProgressView(value: entry.progress)
                             .tint(accent)
+                        HStack(spacing: 22) {
+                            Image(systemName: "backward.fill")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundColor(.white.opacity(0.86))
+                            ZStack {
+                                Circle()
+                                    .fill(Color.white.opacity(0.9))
+                                    .frame(width: 30, height: 30)
+                                Image(systemName: entry.isPlaying ? "pause.fill" : "play.fill")
+                                    .font(.system(size: 13, weight: .bold))
+                                    .foregroundColor(Color(red: 0.05, green: 0.04, blue: 0.08))
+                            }
+                            Image(systemName: "forward.fill")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundColor(.white.opacity(0.86))
+                        }
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.top, 2)
                     }
                 }
                 .padding(14)

@@ -64,6 +64,9 @@ class NexusAudioEngine {
   private pannerNode: StereoPannerNode | null = null;
   private boostGainNode: GainNode | null = null;
   private volumeBoostGain = 1;
+  private replayGainLinear = 1;
+  private abPointA: number | null = null;
+  private abPointB: number | null = null;
   private analyser: AnalyserNode | null = null;
   private peakBuffer: Float32Array<ArrayBuffer> | null = null;
   private graphSignature = '';
@@ -208,6 +211,14 @@ class NexusAudioEngine {
 
     el.addEventListener('timeupdate', () => {
       if (this.activeDeck === id) {
+        if (
+          this.abPointA !== null &&
+          this.abPointB !== null &&
+          this.abPointB > this.abPointA + 0.25 &&
+          el.currentTime >= this.abPointB
+        ) {
+          el.currentTime = this.abPointA;
+        }
         this.eventHandlers.onTimeUpdate?.(el.currentTime, el.duration);
       }
     });
@@ -800,12 +811,59 @@ class NexusAudioEngine {
     }
   }
 
+  private applyEffectiveBoostGain(): void {
+    const target = Math.max(0, Math.min(2.5, this.volumeBoostGain * this.replayGainLinear));
+    if (this.boostGainNode && this.ctx) {
+      this.boostGainNode.gain.setTargetAtTime(target, this.ctx.currentTime, 0.02);
+    }
+  }
+
   public setVolumeBoostPercent(percent: number): void {
     const clamped = Math.max(0, Math.min(200, Number.isFinite(percent) ? percent : 100));
     this.volumeBoostGain = clamped / 100;
-    if (this.boostGainNode && this.ctx) {
-      this.boostGainNode.gain.setTargetAtTime(this.volumeBoostGain, this.ctx.currentTime, 0.02);
+    this.applyEffectiveBoostGain();
+  }
+
+  public setReplayGainDb(gainDb: number | null | undefined, peak?: number): void {
+    if (gainDb === null || gainDb === undefined || !Number.isFinite(gainDb)) {
+      this.replayGainLinear = 1;
+    } else {
+      const clampedDb = Math.max(-18, Math.min(12, gainDb));
+      let linear = Math.pow(10, clampedDb / 20);
+      // Clip protection when peak metadata is available
+      if (peak && Number.isFinite(peak) && peak > 0 && linear * peak > 0.99) {
+        linear = 0.99 / peak;
+      }
+      this.replayGainLinear = Math.max(0.1, Math.min(2.0, linear));
     }
+    this.applyEffectiveBoostGain();
+  }
+
+  public setAbPointA(sec: number | null): void {
+    this.abPointA = sec !== null && Number.isFinite(sec) && sec >= 0 ? sec : null;
+    if (this.abPointA !== null && this.abPointB !== null && this.abPointB <= this.abPointA + 0.25) {
+      this.abPointB = null;
+    }
+  }
+
+  public setAbPointB(sec: number | null): void {
+    if (sec === null || !Number.isFinite(sec)) {
+      this.abPointB = null;
+      return;
+    }
+    if (this.abPointA === null) {
+      this.abPointA = 0;
+    }
+    this.abPointB = sec > this.abPointA + 0.25 ? sec : null;
+  }
+
+  public clearAbRepeat(): void {
+    this.abPointA = null;
+    this.abPointB = null;
+  }
+
+  public getAbRepeat(): { pointA: number | null; pointB: number | null } {
+    return { pointA: this.abPointA, pointB: this.abPointB };
   }
 
   public setPlaybackRate(rate: number): void {

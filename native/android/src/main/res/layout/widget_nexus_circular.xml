@@ -77,36 +77,37 @@
             android:gravity="center"
             android:orientation="horizontal">
 
-            <TextView
+            <ImageView
                 android:id="@+id/nexus_widget_prev"
-                android:layout_width="24dp"
-                android:layout_height="24dp"
-                android:gravity="center"
-                android:text="⏮"
-                android:textColor="#F5F5F5"
-                android:textSize="11sp" />
+                android:layout_width="26dp"
+                android:layout_height="26dp"
+                android:background="@drawable/nexus_widget_btn_ghost"
+                android:contentDescription="Música anterior"
+                android:padding="5dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_nexus_prev" />
 
-            <TextView
+            <ImageView
                 android:id="@+id/nexus_widget_status"
-                android:layout_width="28dp"
-                android:layout_height="28dp"
-                android:layout_marginStart="4dp"
-                android:layout_marginEnd="4dp"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:layout_marginStart="5dp"
+                android:layout_marginEnd="5dp"
                 android:background="@drawable/nexus_widget_btn_accent"
-                android:gravity="center"
-                android:text="▶"
-                android:textColor="#FFFFFF"
-                android:textSize="12sp"
-                android:textStyle="bold" />
+                android:contentDescription="Reproduzir ou pausar"
+                android:padding="7dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_nexus_play_dark" />
 
-            <TextView
+            <ImageView
                 android:id="@+id/nexus_widget_next"
-                android:layout_width="24dp"
-                android:layout_height="24dp"
-                android:gravity="center"
-                android:text="⏭"
-                android:textColor="#F5F5F5"
-                android:textSize="11sp" />
+                android:layout_width="26dp"
+                android:layout_height="26dp"
+                android:background="@drawable/nexus_widget_btn_ghost"
+                android:contentDescription="Próxima música"
+                android:padding="5dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_nexus_next" />
         </LinearLayout>
     </LinearLayout>
 </FrameLayout>

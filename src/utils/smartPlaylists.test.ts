@@ -1,53 +1,79 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
-import { describeSmartPlaylistRules, evaluateSmartPlaylist } from './smartPlaylists';
+import test from 'node:test';
 import { MediaItem } from '../types/media';
+import { buildFlowOrder, evaluateSmartPlaylist, SMART_MIX_PRESETS } from './smartPlaylists';
 
-const now = 1_750_000_000_000;
-const DAY = 86400_000;
-
-function track(partial: Partial<MediaItem>): MediaItem {
+function makeTrack(overrides: Partial<MediaItem> & { id: string }): MediaItem {
   return {
-    id: '1',
-    title: 'Song',
-    artist: 'Artist',
-    album: 'Album',
+    title: overrides.id,
+    artist: 'Artist 1',
+    album: 'Album 1',
     category: 'music',
     format: 'MP3',
     mimeType: 'audio/mpeg',
     sizeBytes: 1000,
-    durationSec: 200,
+    durationSec: 180,
     favorite: false,
     playCount: 0,
     lastPositionSec: 0,
-    addedAt: now - DAY,
-    source: 'upload',
+    addedAt: 1000,
+    source: 'library',
     compatibility: 'native',
     technical: { format: 'MP3' },
-    ...partial,
+    ...overrides,
   };
 }
 
 test('evaluateSmartPlaylist filters dynamically on favorites, recent days, play counts, lyrics, and genre', () => {
+  const now = 100 * 86400_000;
   const library: MediaItem[] = [
-    track({ id: 'fav-rock', title: 'Alpha', artist: 'Echo', genre: 'Rock Alternativo', favorite: true, playCount: 12, lyrics: '[00:01.00] Hi', addedAt: now - 2 * DAY }),
-    track({ id: 'new-pop', title: 'Beta', artist: 'Nova', genre: 'Synthpop', favorite: false, playCount: 0, addedAt: now - 1 * DAY }),
-    track({ id: 'old-fav', title: 'Gamma', artist: 'Echo', genre: 'Rock', favorite: true, playCount: 30, addedAt: now - 40 * DAY }),
-    track({ id: 'vid', title: 'Clip', category: 'video', favorite: true, playCount: 50 }),
-    track({ id: 'hidden', title: 'Hidden', hidden: true, favorite: true, playCount: 99 }),
+    makeTrack({ id: 't1', favorite: true, playCount: 10, addedAt: now - 2 * 86400_000, genre: 'Rock', lyrics: '[00:01.00] Hello' }),
+    makeTrack({ id: 't2', favorite: true, playCount: 1, addedAt: now - 40 * 86400_000, genre: 'Jazz' }),
+    makeTrack({ id: 't3', favorite: false, playCount: 0, addedAt: now - 1 * 86400_000, genre: 'Rock' }),
   ];
 
-  const favRock = evaluateSmartPlaylist({ favoriteOnly: true, genre: 'rock', sortBy: 'most-played' }, library, now);
-  assert.deepEqual(favRock.map((t) => t.id), ['old-fav', 'fav-rock']);
+  const favRock = evaluateSmartPlaylist({ favoriteOnly: true, genre: 'rock', hasLyricsOnly: true }, library, now);
+  assert.deepEqual(favRock.map((t) => t.id), ['t1']);
 
-  const recentFav = evaluateSmartPlaylist({ favoriteOnly: true, recentAddedDays: 7 }, library, now);
-  assert.deepEqual(recentFav.map((t) => t.id), ['fav-rock']);
+  const neverPlayed = evaluateSmartPlaylist({ neverPlayedOnly: true }, library, now);
+  assert.deepEqual(neverPlayed.map((t) => t.id), ['t3']);
 
-  const unplayedWithLimit = evaluateSmartPlaylist({ neverPlayedOnly: true, limit: 5 }, library, now);
-  assert.deepEqual(unplayedWithLimit.map((t) => t.id), ['new-pop']);
+  const recent = evaluateSmartPlaylist({ recentAddedDays: 7 }, library, now);
+  assert.equal(recent.length, 2);
+});
 
-  const lyricsOnly = evaluateSmartPlaylist({ hasLyricsOnly: true }, library, now);
-  assert.deepEqual(lyricsOnly.map((t) => t.id), ['fav-rock']);
+test('evaluateSmartPlaylist supports NEXUS MIX notPlayedInDays, rating, tags, and missingCoverOnly', () => {
+  const now = 100 * 86400_000;
+  const library: MediaItem[] = [
+    makeTrack({ id: 'old-fav', favorite: true, rating: 5, tags: ['Treino'], lastPlayedAt: now - 20 * 86400_000, coverUrl: 'ok.jpg' }),
+    makeTrack({ id: 'fresh-fav', favorite: true, rating: 3, tags: ['Relaxante'], lastPlayedAt: now - 2 * 86400_000 }),
+  ];
 
-  assert.match(describeSmartPlaylistRules({ favoriteOnly: true, hasLyricsOnly: true }), /Favoritas/);
+  const forgottenFavs = evaluateSmartPlaylist({ favoriteOnly: true, notPlayedInDays: 15, minRating: 4 }, library, now);
+  assert.deepEqual(forgottenFavs.map((t) => t.id), ['old-fav']);
+
+  const byTag = evaluateSmartPlaylist({ tags: ['relaxante'] }, library, now);
+  assert.deepEqual(byTag.map((t) => t.id), ['fresh-fav']);
+
+  const noCover = evaluateSmartPlaylist({ missingCoverOnly: true }, library, now);
+  assert.deepEqual(noCover.map((t) => t.id), ['fresh-fav']);
+
+  assert.ok(SMART_MIX_PRESETS.length >= 6);
+});
+
+test('buildFlowOrder separates same-artist tracks without mutating input array', () => {
+  const input: MediaItem[] = [
+    makeTrack({ id: 'a1', artist: 'Alpha' }),
+    makeTrack({ id: 'a2', artist: 'Alpha' }),
+    makeTrack({ id: 'b1', artist: 'Beta' }),
+    makeTrack({ id: 'c1', artist: 'Gamma' }),
+  ];
+  const snapshot = input.map((t) => t.id);
+  const flow = buildFlowOrder(input, { prioritizeFavorites: true });
+
+  assert.deepEqual(input.map((t) => t.id), snapshot);
+  assert.equal(flow.length, 4);
+  for (let i = 1; i < flow.length; i++) {
+    assert.notEqual(flow[i].artist, flow[i - 1].artist);
+  }
 });

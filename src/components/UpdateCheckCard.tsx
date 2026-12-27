@@ -70,7 +70,7 @@ export const UpdateCheckCard: React.FC<UpdateCheckCardProps> = ({ compact = fals
             <a
               href={result.releaseUrl}
               target="_blank"
-              rel="noreferrer"
+              rel="noopener noreferrer"
               className="inline-flex items-center gap-1 underline w-fit"
               style={{ color: 'var(--nm-text)' }}
             >
