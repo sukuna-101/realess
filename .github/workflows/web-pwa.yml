@@ -1,0 +1,44 @@
+name: Build & Package NEXUS MEDIA Web PWA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+permissions:
+  contents: read
+
+jobs:
+  build-web-pwa:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install dependencies
+        run: npm install --legacy-peer-deps
+
+      - name: Typecheck & run automated tests
+        run: |
+          npm run lint
+          npm test
+
+      - name: Build, validate & package release/web-pwa
+        run: npm run package:pwa
+
+      - name: Upload Web PWA release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexus-media-web-pwa
+          path: |
+            release/web-pwa/
+            release/NEXUS-MEDIA-v*-web-pwa.zip
+            release/SHA256SUMS-web-pwa.txt
+          if-no-files-found: error

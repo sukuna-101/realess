@@ -146,9 +146,30 @@ jobs:
           name: release-ios
           path: NEXUS-MEDIA-v*-ios-unsigned.ipa
 
+  web-pwa:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          npm install --legacy-peer-deps
+          npm run lint
+          npm test
+          npm run package:pwa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-web-pwa
+          path: |
+            release/web-pwa/
+            release/NEXUS-MEDIA-v*-web-pwa.zip
+            release/SHA256SUMS-web-pwa.txt
+
   publish-release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [android, windows, linux, ios]
+    needs: [android, windows, linux, ios, web-pwa]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -157,7 +178,7 @@ jobs:
           merge-multiple: true
       - name: Generate unified SHA-256 checksums
         run: |
-          cd artifacts && sha256sum *.apk *.aab *.exe *.AppImage *.deb *.ipa 2>/dev/null > SHA256SUMS.txt || sha256sum * > SHA256SUMS.txt
+          cd artifacts && sha256sum *.apk *.aab *.exe *.AppImage *.deb *.ipa *.zip 2>/dev/null > SHA256SUMS.txt || sha256sum * > SHA256SUMS.txt
           cat SHA256SUMS.txt
       - uses: softprops/action-gh-release@v2
         with:
@@ -170,4 +191,5 @@ jobs:
             artifacts/*.AppImage
             artifacts/*.deb
             artifacts/*.ipa
+            artifacts/*.zip
             artifacts/SHA256SUMS.txt

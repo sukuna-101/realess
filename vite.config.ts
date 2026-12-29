@@ -11,18 +11,33 @@ export default defineConfig(() => {
       react(),
       tailwindcss(),
       VitePWA({
-        registerType: 'autoUpdate',
-        includeAssets: ['icon.svg', 'favicon-32x32.png', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
+        registerType: 'prompt',
+        includeAssets: [
+          'icon.svg',
+          'favicon-32x32.png',
+          'apple-touch-icon.png',
+          'pwa-192x192.png',
+          'pwa-512x512.png',
+          'pwa-maskable-512x512.png',
+        ],
         manifest: {
           id: '/',
           name: 'NEXUS MEDIA',
           short_name: 'NEXUS MEDIA',
-          description: 'Your Media. Your Space. Your Experience. Central multimídia local-first.',
+          description: 'Your Media. Your Space. Your Experience. Central multimídia local-first com áudio, vídeo, equalizador, letras e temas.',
+          lang: 'pt-BR',
+          dir: 'ltr',
+          orientation: 'any',
           theme_color: '#050508',
           background_color: '#050508',
           display: 'standalone',
           start_url: '/',
           scope: '/',
+          prefer_related_applications: false,
+          categories: ['music', 'entertainment', 'multimedia', 'utilities'],
+          launch_handler: {
+            client_mode: 'focus-existing',
+          },
           icons: [
             {
               src: '/pwa-192x192.png',
@@ -41,6 +56,36 @@ export default defineConfig(() => {
               sizes: '512x512',
               type: 'image/png',
               purpose: 'maskable',
+            },
+          ],
+          shortcuts: [
+            {
+              name: 'Músicas',
+              short_name: 'Músicas',
+              description: 'Abrir sua biblioteca de músicas',
+              url: '/?section=musicas',
+              icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
+            },
+            {
+              name: 'Playlists',
+              short_name: 'Playlists',
+              description: 'Acessar suas playlists e mixes',
+              url: '/?section=playlists',
+              icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
+            },
+            {
+              name: 'Audio Lab',
+              short_name: 'Audio Lab',
+              description: 'Abrir equalizador, DSP e ReplayGain',
+              url: '/?section=audio-lab',
+              icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
+            },
+            {
+              name: 'Galeria',
+              short_name: 'Galeria',
+              description: 'Explorar suas fotos e vídeos',
+              url: '/?section=galeria',
+              icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
             },
           ],
           share_target: {
@@ -67,7 +112,10 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          cleanupOutdatedCaches: true,
+          navigateFallback: '/index.html',
           globPatterns: ['**/*.{js,mjs,css,html,ico,png,svg,jpg,webp,woff,woff2}'],
+          globIgnores: ['**/assets/aistudio/**'],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           navigateFallbackDenylist: [/^\/api\//],
           runtimeCaching: [

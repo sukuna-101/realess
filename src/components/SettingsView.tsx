@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import { useNexus } from '../context/NexusContext';
 import { ThemeStudioPanel } from './ThemeStudioPanel';
-import { usePWAInstall } from '../hooks/usePWAInstall';
+import { PWAStatusCard } from './PWAStatusCard';
 import { errorLogger } from '../services/errorLogger';
 import { getPlatformCapabilities, getSyncMethodDescription } from '../services/fileProviders';
 import { storageDb } from '../services/storageDb';
@@ -120,7 +120,6 @@ export const SettingsView: React.FC = () => {
   const [customQuotaInputMb, setCustomQuotaInputMb] = useState<string>(() =>
     settings.customStorageQuotaMb ? String(settings.customStorageQuotaMb) : ''
   );
-  const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [tab, setTab] = useState<SettingsTab>('aparencia');
   const [settingsSearch, setSettingsSearch] = useState('');
   const [backupBusy, setBackupBusy] = useState(false);
@@ -567,36 +566,7 @@ export const SettingsView: React.FC = () => {
                 </button>
               </div>
 
-              {(isInstallable || isInstalled || isIOS) && (
-                <div
-                  className="rounded-xl border p-3.5 flex items-center justify-between gap-3 text-xs"
-                  style={{ backgroundColor: 'var(--nm-surface-muted)', borderColor: 'var(--nm-border-subtle)' }}
-                >
-                  <div>
-                    <p className="font-semibold" style={{ color: 'var(--nm-text)' }}>
-                      Aplicativo Instalável (PWA)
-                    </p>
-                    <p className="text-[11px]" style={{ color: 'var(--nm-text-secondary)' }}>
-                      {isInstalled
-                        ? 'Instalado e pronto para uso offline em janela dedicada.'
-                        : isIOS
-                        ? 'No Safari iOS, toque em Compartilhar -> Adicionar à Tela de Início.'
-                        : 'Instale o NEXUS MEDIA para abrir como aplicativo nativo e receber arquivos compartilhados.'}
-                    </p>
-                  </div>
-                  {isInstallable && !isInstalled && (
-                    <button
-                      type="button"
-                      onClick={() => void install()}
-                      className="px-3 py-1.5 rounded-lg font-semibold flex items-center gap-1.5 shrink-0 cursor-pointer"
-                      style={{ backgroundColor: 'var(--nm-accent)', color: 'var(--nm-accent-btn-text)' }}
-                    >
-                      <Download className="w-3.5 h-3.5" />
-                      Instalar App
-                    </button>
-                  )}
-                </div>
-              )}
+              <PWAStatusCard onNotify={(msg, tone) => pushToast(msg, tone || 'info')} />
             </>
           )}
 

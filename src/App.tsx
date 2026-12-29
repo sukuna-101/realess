@@ -8,8 +8,10 @@ import { NexusProvider, useNexus } from './context/NexusContext';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { translate } from './utils/i18n';
 import { SplashScreen } from './components/SplashScreen';
+import { PWAUpdateBanner } from './components/PWAUpdateBanner';
 import { getElectronAPI } from './services/nativeBridge';
 import { applyStudioVarsToDocument, loadSavedStudioConfig } from './utils/nexusStudio';
+import { resolveShortcutSection } from './utils/pwaValidation';
 
 const AddContentModal = React.lazy(() => import('./components/AddContentModal').then((m) => ({ default: m.AddContentModal })));
 const AnalyticsView = React.lazy(() => import('./components/AnalyticsView').then((m) => ({ default: m.AnalyticsView })));
@@ -134,6 +136,11 @@ const NexusShell: React.FC = () => {
     const params = new URLSearchParams(window.location.search);
     if (params.get('transfer')) {
       setActiveSection('transferencia');
+      return;
+    }
+    const shortcutSection = resolveShortcutSection(window.location.search);
+    if (shortcutSection) {
+      setActiveSection(shortcutSection);
     }
   }, [setActiveSection]);
 
@@ -501,6 +508,9 @@ const NexusShell: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Controlled PWA Service Worker Update & Offline-Ready Prompt */}
+      <PWAUpdateBanner />
 
       {/* Offline Mode Indicator */}
       {!isOnline && (

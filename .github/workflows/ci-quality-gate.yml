@@ -36,8 +36,10 @@ jobs:
       - name: Verify build environment & native resources
         run: npm run audit:env
 
-      - name: Validate release web bundle
-        run: npm run build:release
+      - name: Validate release web bundle & PWA package
+        run: |
+          npm run build:release
+          npm run validate:pwa
 
       - name: Syntax check Electron & release scripts
         run: |

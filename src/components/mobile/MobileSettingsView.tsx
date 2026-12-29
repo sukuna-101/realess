@@ -36,6 +36,7 @@ import { formatBytes } from '../../utils/classifier';
 import { APP_CHANGELOG_V110, APP_CHANGELOG_V200, APP_RELEASE_NAME, APP_VERSION, triggerSplashReplay } from '../../utils/appVersion';
 import { MobileSurfacePalette } from '../../utils/mobileMusicData';
 import { UpdateCheckCard } from '../UpdateCheckCard';
+import { PWAStatusCard } from '../PWAStatusCard';
 
 type SettingsSubPage = 'main' | 'scan' | 'hidden' | 'backup' | 'transfer' | 'about';
 
@@ -1167,6 +1168,8 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
             </div>
 
             <UpdateCheckCard compact />
+
+            <PWAStatusCard onNotify={(msg, tone) => pushToast(msg, tone || 'info')} />
 
             <div
               className="rounded-2xl p-4 flex flex-col gap-2.5"
